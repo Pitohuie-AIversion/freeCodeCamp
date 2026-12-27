@@ -1,33 +1,44 @@
 import { navigate } from 'gatsby';
-import { call, put, take, takeEvery } from 'redux-saga/effects';
+import { call, put, select, take, takeEvery } from 'redux-saga/effects';
 
 import { createFlashMessage } from '../../components/Flash/redux';
 import { FlashMessages } from '../../components/Flash/redux/flash-messages';
 import { postDeleteAccount, postResetProgress } from '../../utils/ajax';
 import { actionTypes as appTypes } from '../action-types';
-import { fetchUser, resetUserData } from '../actions';
+import { fetchUser, hardGoTo } from '../actions';
+import { userIdSelector } from '../selectors';
 import { deleteAccountError, resetProgressError } from './actions';
 
-function* deleteAccountSaga() {
+function throwIfNotOk(response) {
+  if (!response.ok) {
+    throw new Error(`HTTP Error: ${response.status} ${response.statusText}`);
+  }
+}
+
+export function* deleteAccountSaga() {
   try {
-    yield call(postDeleteAccount);
+    const userId = yield select(userIdSelector);
+    if (!userId) {
+      throw new Error('Unable to delete account: no user id found');
+    }
+    const { response } = yield call(postDeleteAccount, userId);
+    throwIfNotOk(response);
     yield put(
       createFlashMessage({
         type: 'info',
         message: FlashMessages.AccountDeleted
       })
     );
-    // remove current user information from application state
-    yield put(resetUserData());
-    yield call(navigate, '/learn');
+    yield put(hardGoTo('/learn'));
   } catch (e) {
     yield put(deleteAccountError(e));
   }
 }
 
-function* resetProgressSaga() {
+export function* resetProgressSaga() {
   try {
-    yield call(postResetProgress);
+    const { response } = yield call(postResetProgress);
+    throwIfNotOk(response);
     yield put(
       createFlashMessage({
         type: 'info',

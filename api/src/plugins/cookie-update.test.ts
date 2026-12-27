@@ -1,13 +1,16 @@
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import Fastify, { FastifyInstance } from 'fastify';
-import cookies, { type CookieSerializeOptions, sign } from './cookies';
-import { cookieUpdate } from './cookie-update';
+import cookies, { type CookieSerializeOptions, sign } from './cookies.js';
+import { cookieUpdate } from './cookie-update.js';
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-return
-jest.mock('../utils/env', () => ({
-  ...jest.requireActual('../utils/env'),
-  COOKIE_DOMAIN: 'www.example.com',
-  FREECODECAMP_NODE_ENV: 'not-development'
-}));
+vi.mock('../utils/env', async importOriginal => {
+  const actual = await importOriginal<typeof import('../utils/env.js')>();
+  return {
+    ...actual,
+    COOKIE_DOMAIN: 'www.example.com',
+    FREECODECAMP_NODE_ENV: 'not-development'
+  };
+});
 
 describe('Cookie updates', () => {
   let fastify: FastifyInstance;
@@ -16,7 +19,7 @@ describe('Cookie updates', () => {
     // Since register creates a new scope, we need to create a route inside the
     // scope for the plugin to be applied.
     await fastify.register(cookieUpdate, fastify => {
-      // eslint-disable-next-line @typescript-eslint/require-await
+      // oxlint-disable-next-line typescript/require-await
       fastify.get('/', async () => {
         return { hello: 'world' };
       });
@@ -36,7 +39,7 @@ describe('Cookie updates', () => {
     await fastify.close();
   });
 
-  it('should not set cookies that are not in the request', async () => {
+  test('should not set cookies that are not in the request', async () => {
     await setup({});
 
     const res = await fastify.inject({
@@ -50,7 +53,7 @@ describe('Cookie updates', () => {
     expect(res.headers['set-cookie']).toBeUndefined();
   });
 
-  it("should update the cookie's attributes without changing the value", async () => {
+  test("should update the cookie's attributes without changing the value", async () => {
     await setup({ sameSite: 'strict' });
     const signedCookie = sign('cookie_value');
     const encodedCookie = encodeURIComponent(signedCookie);
@@ -63,14 +66,14 @@ describe('Cookie updates', () => {
       }
     });
 
-    const updatedCookie = res.headers['set-cookie'] as string;
+    const updatedCookie = res.headers['set-cookie'];
     expect(updatedCookie).toEqual(
       expect.stringContaining(`cookie_name=${encodedCookie}`)
     );
     expect(updatedCookie).toEqual(expect.stringContaining('SameSite=Strict'));
   });
 
-  it('should unsign the cookie if required', async () => {
+  test('should unsign the cookie if required', async () => {
     await setup({ signed: false });
     const signedCookie = sign('cookie_value');
 
@@ -82,13 +85,13 @@ describe('Cookie updates', () => {
       }
     });
 
-    const updatedCookie = res.headers['set-cookie'] as string;
+    const updatedCookie = res.headers['set-cookie'];
     expect(updatedCookie).toEqual(
       expect.stringContaining('cookie_name=cookie_value')
     );
   });
 
-  it('should respect the default cookie config if not overriden', async () => {
+  test('should respect the default cookie config if not overriden', async () => {
     await setup({});
 
     const res = await fastify.inject({
@@ -99,13 +102,13 @@ describe('Cookie updates', () => {
       }
     });
 
-    expect(res.cookies[0]).toStrictEqual({
+    expect(res.cookies[0]).toEqual({
       domain: 'www.example.com',
       httpOnly: true,
       name: 'cookie_name',
       path: '/',
       sameSite: 'Lax',
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      // oxlint-disable-next-line typescript/no-unsafe-assignment
       value: expect.any(String),
       secure: true
     });

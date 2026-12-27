@@ -1,27 +1,35 @@
+import { describe, test, expect, beforeEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 
-import { COOKIE_DOMAIN } from '../utils/env';
-import cookies from './cookies';
-import csrf, { CSRF_COOKIE, CSRF_SECRET_COOKIE } from './csrf';
+import { COOKIE_DOMAIN } from '../utils/env.js';
+import cookies from './cookies.js';
+import csrf, { CSRF_COOKIE, CSRF_SECRET_COOKIE, CSRF_HEADER } from './csrf.js';
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-return
-jest.mock('../utils/env', () => ({
-  ...jest.requireActual('../utils/env'),
-  COOKIE_DOMAIN: 'www.example.com',
-  FREECODECAMP_NODE_ENV: 'production'
-}));
+vi.mock('../utils/env', async importOriginal => {
+  const actual = await importOriginal<typeof import('../utils/env.js')>();
+  return {
+    ...actual,
+    COOKIE_DOMAIN: 'www.example.com',
+    FREECODECAMP_NODE_ENV: 'production'
+  };
+});
 
 async function setupServer() {
   const fastify = Fastify({ logger: true, disableRequestLogging: true });
   await fastify.register(cookies);
   await fastify.register(csrf);
-  // @ts-expect-error - @fastify/csrf-protection needs to update their types
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // oxlint-disable-next-line typescript/unbound-method
   fastify.addHook('onRequest', fastify.csrfProtection);
 
   fastify.get('/', (_req, reply) => {
     void reply.send({ foo: 'bar' });
   });
+
+  // Mock signout route for the exemption test
+  fastify.get('/signout', (_req, reply) => {
+    void reply.send({ ok: true });
+  });
+
   return fastify;
 }
 
@@ -30,21 +38,25 @@ describe('CSRF protection', () => {
   beforeEach(async () => {
     fastify = await setupServer();
   });
-  it('should receive a new CSRF token with the expected properties', async () => {
+
+  test('should receive a new CSRF token with the expected properties', async () => {
     const response = await fastify.inject({
       method: 'GET',
       url: '/'
     });
-    const newCookies = response.cookies;
-    const csrfTokenCookie = newCookies.find(
+
+    // onRequest generates the token even if the unauthenticated request returns 403
+    expect(response.statusCode).toEqual(403);
+
+    const csrfTokenCookie = response.cookies.find(
       cookie => cookie.name === CSRF_COOKIE
     );
 
+    expect(csrfTokenCookie).toBeDefined();
     const { value, ...rest } = csrfTokenCookie!;
 
     // The value is a random string - it's enough to check that it's not empty
     expect(value).toHaveLength(52);
-
     expect(rest).toStrictEqual({
       name: CSRF_COOKIE,
       path: '/',
@@ -54,30 +66,46 @@ describe('CSRF protection', () => {
     });
   });
 
-  it('should return 403 if the _csrf secret is missing', async () => {
+  test('should return 403 if the _csrf secret is missing', async () => {
     const response = await fastify.inject({
       method: 'GET',
       url: '/'
     });
 
-    expect(response.statusCode).toEqual(403);
     // The response body is determined by the error-handling plugin, so we don't
     // check it here.
+    expect(response.statusCode).toEqual(403);
   });
 
-  it('should return 403 if the csrf_token is invalid', async () => {
+  test('should return 403 if the csrf_token is invalid', async () => {
     const response = await fastify.inject({
       method: 'GET',
       url: '/',
       cookies: {
-        _csrf: 'foo',
-        csrf_token: 'bar'
+        _csrf: 'foo'
+      },
+      headers: {
+        [CSRF_HEADER]: 'invalid-token-signature'
       }
     });
+
     expect(response.statusCode).toEqual(403);
   });
 
-  it('should allow the request if the csrf_token is valid', async () => {
+  test('should not set CSRF cookie on /signout even with query parameters', async () => {
+    const response = await fastify.inject({
+      method: 'GET',
+      url: '/signout?redirect=true'
+    });
+
+    const csrfTokenCookie = response.cookies.find(
+      cookie => cookie.name === CSRF_COOKIE
+    );
+
+    expect(csrfTokenCookie).toBeUndefined();
+  });
+
+  test('should allow the request if the csrf_token is valid', async () => {
     const csrfResponse = await fastify.inject({
       method: 'GET',
       url: '/'
@@ -90,6 +118,9 @@ describe('CSRF protection', () => {
       cookie => cookie.name === CSRF_SECRET_COOKIE
     );
 
+    expect(csrfTokenCookie).toBeDefined();
+    expect(csrfSecretCookie).toBeDefined();
+
     const res = await fastify.inject({
       method: 'GET',
       url: '/',
@@ -97,7 +128,7 @@ describe('CSRF protection', () => {
         _csrf: csrfSecretCookie!.value
       },
       headers: {
-        'csrf-token': csrfTokenCookie!.value
+        [CSRF_HEADER]: csrfTokenCookie!.value
       }
     });
 

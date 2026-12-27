@@ -1,5 +1,5 @@
 import { Type } from '@fastify/type-provider-typebox';
-import { file, genericError, savedChallenge } from '../types';
+import { file, genericError, savedChallenge } from '../types.js';
 
 export const saveChallenge = {
   body: Type.Object({
@@ -21,7 +21,10 @@ export const saveChallenge = {
         ),
         type: Type.Literal('error')
       }),
-      Type.Literal('That challenge type is not saveable.')
+      Type.Object({
+        message: Type.Literal('That challenge type is not saveable.'),
+        type: Type.Literal('error')
+      })
     ]),
     default: genericError
   }

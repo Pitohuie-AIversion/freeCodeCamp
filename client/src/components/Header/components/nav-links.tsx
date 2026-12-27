@@ -8,12 +8,14 @@ import React from 'react';
 import { useTranslation, withTranslation } from 'react-i18next';
 import { connect } from 'react-redux';
 import { createSelector } from 'reselect';
-import { radioLocation } from '../../../../config/env.json';
+import envData from '../../../../config/env.json';
 import { openSignoutModal, toggleTheme } from '../../../redux/actions';
 import { Link } from '../../helpers';
 import { LocalStorageThemes } from '../../../redux/types';
 import { themeSelector } from '../../../redux/selectors';
 import SupporterBadge from '../../../assets/icons/supporter-badge';
+
+const { radioLocation } = envData;
 
 export interface NavLinksProps {
   displayMenu: boolean;
@@ -152,6 +154,11 @@ function NavLinks({
           {t('buttons.curriculum')}
         </Link>
       </li>
+      <li key='catalog'>
+        <Link className='nav-link' onKeyDown={handleMenuKeyDown} to='/catalog'>
+          {t('buttons.catalog')}
+        </Link>
+      </li>
       {currentUserName && (
         <>
           <li key='profile'>
@@ -246,7 +253,7 @@ function NavLinks({
         <button
           aria-pressed={theme === LocalStorageThemes.Dark}
           className={'nav-link nav-link-flex'}
-          onClick={toggleTheme}
+          onClick={() => toggleTheme()}
           onKeyDown={currentUserName ? handleMenuKeyDown : handleSignOutKeys}
         >
           <span>{t('settings.labels.night-mode')}</span>

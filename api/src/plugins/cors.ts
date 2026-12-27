@@ -1,20 +1,22 @@
 import { FastifyPluginCallback } from 'fastify';
 import fp from 'fastify-plugin';
 
-import { HOME_LOCATION } from '../utils/env';
-import { allowedOrigins } from '../utils/allowed-origins';
+import { HOME_LOCATION } from '../utils/env.js';
+import { allowedOrigins } from '../utils/allowed-origins.js';
 
 const cors: FastifyPluginCallback = (fastify, _options, done) => {
   fastify.options('*', (_req, reply) => {
     void reply.send();
   });
 
-  fastify.addHook('onRequest', async (req, reply) => {
-    const logger = fastify.log.child({ req, res: reply });
-    const origin = req.headers.origin;
-    if (origin && allowedOrigins.includes(origin)) {
-      // Do we want to log allowed origins?
-      void reply.header('Access-Control-Allow-Origin', origin);
+  fastify.addHook('onRequest', (req, reply, next) => {
+    // `origin` is an undocumented reserved keyword in Sentry
+    // if used as attribute name in logs, it is overwritten in queries
+    // https://github.com/getsentry/sentry/issues/120640
+    const _origin = req.headers.origin;
+    if (_origin && allowedOrigins.includes(_origin)) {
+      req.log.debug({ _origin }, 'Allowing access to origin');
+      void reply.header('Access-Control-Allow-Origin', _origin);
     } else {
       // TODO: Discuss if this is the correct approach. Standard practice is to
       // reflect one of a list of allowed origins and handle development
@@ -22,8 +24,10 @@ const cors: FastifyPluginCallback = (fastify, _options, done) => {
       // @fastify/cors instead.
       void reply.header('Access-Control-Allow-Origin', HOME_LOCATION);
 
-      if (origin && !req.url?.startsWith('/status/')) {
-        logger.info(`Received request from disallowed origin: ${origin}`);
+      if (_origin && !req.url?.startsWith('/status/')) {
+        req.log.warn({ _origin }, 'Received request from disallowed origin');
+      } else {
+        req.log.debug({ _origin }, 'Unknown or missing origin');
       }
     }
 
@@ -38,6 +42,7 @@ const cors: FastifyPluginCallback = (fastify, _options, done) => {
       // Vary: Origin to prevent cache poisoning
       // TODO: do we need Vary: Accept-Encoding?
       .header('Vary', 'Origin, Accept-Encoding');
+    next();
   });
 
   done();

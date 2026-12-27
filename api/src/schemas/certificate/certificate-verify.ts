@@ -1,5 +1,5 @@
 import { Type } from '@fastify/type-provider-typebox';
-import { genericError, isCertMap } from '../types';
+import { genericError, isCertMap } from '../types.js';
 
 export const certificateVerify = {
   // TODO(POST_MVP): Remove partial validation from route for schema validation
@@ -89,6 +89,12 @@ export const certificateVerify = {
           variables: Type.Object({
             name: Type.String()
           })
+        })
+      }),
+      Type.Object({
+        response: Type.Object({
+          type: Type.Literal('info'),
+          message: Type.Literal('flash.cert-claiming-unavailable')
         })
       }),
       Type.Object({

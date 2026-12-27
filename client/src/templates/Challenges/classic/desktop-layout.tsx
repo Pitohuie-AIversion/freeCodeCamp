@@ -4,8 +4,13 @@ import { ReflexContainer, ReflexSplitter, ReflexElement } from 'react-reflex';
 import { createSelector } from 'reselect';
 import { connect } from 'react-redux';
 import store from 'store';
-import { challengeTypes } from '../../../../../shared/config/challenge-types';
-import { ChallengeFiles, ResizeProps } from '../../../redux/prop-types';
+import { challengeTypes } from '@freecodecamp/shared/config/challenge-types';
+import { isRtlLanguage } from '../../../utils/is-rtl-language';
+import {
+  ChallengeFiles,
+  DailyCodingChallengeLanguages,
+  ResizeProps
+} from '../../../redux/prop-types';
 import {
   removePortalWindow,
   setShowPreviewPortal,
@@ -19,6 +24,7 @@ import {
 } from '../redux/selectors';
 import PreviewPortal from '../components/preview-portal';
 import Notes from '../components/notes';
+import IndependentLowerJaw from '../components/independent-lower-jaw';
 import ActionRow from './action-row';
 
 type Pane = { flex: number };
@@ -27,11 +33,16 @@ interface DesktopLayoutProps {
   challengeFiles: ChallengeFiles;
   challengeType: number;
   editor: ReactElement | null;
-  hasEditableBoundaries: boolean;
+  hasEditableBoundaries?: boolean;
   hasPreview: boolean;
   instructions: ReactElement;
   isAdvancing: boolean;
-  isFirstStep: boolean;
+  isDailyCodingChallenge: boolean;
+  dailyCodingChallengeLanguage: DailyCodingChallengeLanguages;
+  setDailyCodingChallengeLanguage: (
+    language: DailyCodingChallengeLanguages
+  ) => void;
+  isFirstStep?: boolean;
   layoutState: {
     codePane: Pane;
     editorPane: Pane;
@@ -40,7 +51,7 @@ interface DesktopLayoutProps {
     previewPane: Pane;
     testsPane: Pane;
   };
-  notes: string;
+  notes?: string;
   onPreviewResize: () => void;
   preview: ReactElement;
   resizeProps: ResizeProps;
@@ -92,7 +103,10 @@ const DesktopLayout = (props: DesktopLayoutProps): JSX.Element => {
     setShowPreviewPane,
     setShowPreviewPortal,
     portalWindow,
-    startWithConsoleShown
+    startWithConsoleShown,
+    isDailyCodingChallenge,
+    dailyCodingChallengeLanguage,
+    setDailyCodingChallengeLanguage
   } = props;
 
   const initialShowState = (key: string, defaultValue: boolean): boolean => {
@@ -120,7 +134,7 @@ const DesktopLayout = (props: DesktopLayoutProps): JSX.Element => {
     initialShowState('showInstructions', true)
   );
 
-  /* eslint-disable react-hooks/exhaustive-deps */
+  /* oxlint-disable react/exhaustive-deps */
   useEffect(() => {
     setShowPreviewPane(initialShowState('showPreviewPane', false));
     setShowPreviewPortal(initialShowState('showPreviewPortal', false));
@@ -232,7 +246,9 @@ const DesktopLayout = (props: DesktopLayoutProps): JSX.Element => {
     challengeType === challengeTypes.multifilePythonCertProject ||
     challengeType === challengeTypes.lab ||
     challengeType === challengeTypes.jsLab ||
-    challengeType === challengeTypes.pyLab;
+    challengeType === challengeTypes.pyLab ||
+    challengeType === challengeTypes.dailyChallengeJs ||
+    challengeType === challengeTypes.dailyChallengePy;
   const isProjectStyle = projectBasedChallenge || isMultifileProject;
   const displayPreviewPane = hasPreview && showPreviewPane;
   const displayPreviewPortal = hasPreview && showPreviewPortal;
@@ -252,91 +268,96 @@ const DesktopLayout = (props: DesktopLayoutProps): JSX.Element => {
   const editorPaneFlex =
     !displayPreviewConsole && !displayPreviewPane ? 1 : editorPane.flex;
 
-  return (
-    <div className='desktop-layout' data-playwright-test-label='desktop-layout'>
-      {isProjectStyle && (
-        <ActionRow
-          hasPreview={hasPreview}
-          hasNotes={!!notes}
-          isProjectBasedChallenge={projectBasedChallenge}
-          showConsole={showConsole}
-          showNotes={showNotes}
-          showInstructions={showInstructions}
-          showPreviewPane={showPreviewPane}
-          showPreviewPortal={showPreviewPortal}
-          togglePane={togglePane}
-          data-playwright-test-label='action-row'
-        />
-      )}
-      <ReflexContainer
-        orientation='vertical'
-        data-playwright-test-label='main-container'
-      >
-        {!projectBasedChallenge && showInstructions && (
+  const usesTerminal =
+    challengeType === challengeTypes.python ||
+    challengeType === challengeTypes.multifilePythonCertProject ||
+    challengeType === challengeTypes.pyLab ||
+    challengeType === challengeTypes.dailyChallengePy;
+
+  const panes = [
+    ...(showInstructions
+      ? [
           <ReflexElement
+            key='instructionPane'
             flex={instructionPane.flex}
             {...resizeProps}
             name='instructionPane'
             data-playwright-test-label='instruction-pane'
           >
             {instructions}
-          </ReflexElement>
-        )}
-        {!projectBasedChallenge && showInstructions && (
-          <ReflexSplitter propagate={true} {...resizeProps} />
-        )}
-
-        <ReflexElement
-          flex={editorPaneFlex}
-          name='editorPane'
-          {...resizeProps}
-          data-playwright-test-label='editor-pane'
+          </ReflexElement>,
+          <ReflexSplitter
+            key='instructionPaneSplitter'
+            propagate={true}
+            {...resizeProps}
+          />
+        ]
+      : []),
+    <ReflexElement
+      key='editorPane'
+      flex={editorPaneFlex}
+      name='editorPane'
+      {...resizeProps}
+      data-playwright-test-label='editor-pane'
+      className='editor-pane'
+    >
+      {!isEmpty(challengeFiles) && (
+        <ReflexContainer
+          key='codePane'
+          orientation='horizontal'
+          className='editor-pane-code'
         >
-          {!isEmpty(challengeFiles) && (
-            <ReflexContainer key='codePane' orientation='horizontal'>
-              <ReflexElement
-                name='codePane'
-                {...(displayEditorConsole && { flex: codePane.flex })}
-                {...reflexProps}
-                {...resizeProps}
-              >
-                {editor}
-              </ReflexElement>
-              {displayEditorConsole && (
-                <ReflexSplitter propagate={true} {...resizeProps} />
-              )}
-              {displayEditorConsole && (
-                <ReflexElement
-                  flex={testsPane.flex}
-                  {...reflexProps}
-                  {...resizeProps}
-                >
-                  {testOutput}
-                </ReflexElement>
-              )}
-            </ReflexContainer>
-          )}
-        </ReflexElement>
-        {displayNotes && <ReflexSplitter propagate={true} {...resizeProps} />}
-        {displayNotes && (
           <ReflexElement
+            name='codePane'
+            {...(displayEditorConsole && { flex: codePane.flex })}
+            {...reflexProps}
+            {...resizeProps}
+          >
+            {editor}
+          </ReflexElement>
+          {displayEditorConsole && (
+            <ReflexSplitter propagate={true} {...resizeProps} />
+          )}
+          {displayEditorConsole && (
+            <ReflexElement
+              flex={testsPane.flex}
+              {...reflexProps}
+              {...resizeProps}
+            >
+              {testOutput}
+            </ReflexElement>
+          )}
+        </ReflexContainer>
+      )}
+      <IndependentLowerJaw />
+    </ReflexElement>,
+    ...(displayNotes
+      ? [
+          <ReflexSplitter
+            key='notesPaneSplitter'
+            propagate={true}
+            {...resizeProps}
+          />,
+          <ReflexElement
+            key='notesPane'
             name='notesPane'
             flex={notesPane.flex}
             {...resizeProps}
           >
             <Notes notes={notes} />
           </ReflexElement>
-        )}
-
-        {(displayPreviewPane || displayPreviewConsole) && (
+        ]
+      : []),
+    ...(displayPreviewPane || displayPreviewConsole
+      ? [
           <ReflexSplitter
+            key='previewPaneSplitter'
             data-playwright-test-label='preview-left-splitter'
             propagate={true}
             {...resizeProps}
-          />
-        )}
-        {(displayPreviewPane || displayPreviewConsole) && (
+          />,
           <ReflexElement
+            key='previewPane'
             flex={previewPane.flex}
             name='previewPane'
             {...resizeProps}
@@ -360,7 +381,38 @@ const DesktopLayout = (props: DesktopLayoutProps): JSX.Element => {
               )}
             </ReflexContainer>
           </ReflexElement>
-        )}
+        ]
+      : [])
+  ];
+
+  if (isRtlLanguage) {
+    panes.reverse();
+  }
+
+  return (
+    <div className='desktop-layout' data-playwright-test-label='desktop-layout'>
+      {isProjectStyle && (
+        <ActionRow
+          hasPreview={hasPreview}
+          hasNotes={!!notes}
+          isDailyCodingChallenge={isDailyCodingChallenge}
+          dailyCodingChallengeLanguage={dailyCodingChallengeLanguage}
+          setDailyCodingChallengeLanguage={setDailyCodingChallengeLanguage}
+          showConsole={showConsole}
+          showNotes={showNotes}
+          showInstructions={showInstructions}
+          showPreviewPane={showPreviewPane}
+          showPreviewPortal={showPreviewPortal}
+          togglePane={togglePane}
+          usesTerminal={usesTerminal}
+          data-playwright-test-label='action-row'
+        />
+      )}
+      <ReflexContainer
+        orientation='vertical'
+        data-playwright-test-label='main-container'
+      >
+        {panes}
       </ReflexContainer>
       {displayPreviewPortal && (
         <PreviewPortal onResize={onPreviewResize} windowTitle={windowTitle}>

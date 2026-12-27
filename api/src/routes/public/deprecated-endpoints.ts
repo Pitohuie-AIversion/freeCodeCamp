@@ -1,6 +1,6 @@
 import { type FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 
-import * as schemas from '../../schemas';
+import * as schemas from '../../schemas.js';
 
 type Endpoints = [string, 'GET' | 'POST'][];
 
@@ -33,7 +33,7 @@ export const deprecatedEndpoints: FastifyPluginCallbackTypebox = (
       method,
       url: endpoint,
       schema: schemas.deprecatedEndpoints,
-      handler: async (_req, reply) => {
+      handler: (_req, reply) => {
         void reply.status(410);
         return {
           message: {

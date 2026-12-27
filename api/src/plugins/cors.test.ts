@@ -1,12 +1,20 @@
+import {
+  describe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+  afterEach,
+  vi
+} from 'vitest';
 import Fastify, { FastifyInstance, LogLevel } from 'fastify';
-import cors from './cors';
+import cors from './cors.js';
 
-const LOG_LEVELS: LogLevel[] = [
+const NON_DEBUG_LOG_LEVELS: LogLevel[] = [
   'fatal',
   'error',
   'warn',
   'info',
-  'debug',
   'trace'
 ];
 
@@ -21,9 +29,15 @@ describe('cors', () => {
     await fastify.close();
   });
 
-  it('should not log for /status/* routes', async () => {
-    const logger = fastify.log.child({ req: { url: '/status/ping' } });
-    const spies = LOG_LEVELS.map(level => jest.spyOn(logger, level));
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test('should only debug log for /status/* routes', async () => {
+    const spies = NON_DEBUG_LOG_LEVELS.map(level =>
+      vi.spyOn(fastify.log, level)
+    );
+    const debugSpy = vi.spyOn(fastify.log, 'debug');
     await fastify.inject({
       url: '/status/ping'
     });
@@ -31,11 +45,14 @@ describe('cors', () => {
     spies.forEach(spy => {
       expect(spy).not.toHaveBeenCalled();
     });
+    expect(debugSpy).toHaveBeenCalled();
   });
 
-  it('should not log if the origin is undefined', async () => {
-    const logger = fastify.log.child({ req: { url: '/api/some-endpoint' } });
-    const spies = LOG_LEVELS.map(level => jest.spyOn(logger, level));
+  test('should debug log if the origin is undefined', async () => {
+    const spies = NON_DEBUG_LOG_LEVELS.map(level =>
+      vi.spyOn(fastify.log, level)
+    );
+    const debugSpy = vi.spyOn(fastify.log, 'debug');
     await fastify.inject({
       url: '/api/some-endpoint'
     });
@@ -43,5 +60,19 @@ describe('cors', () => {
     spies.forEach(spy => {
       expect(spy).not.toHaveBeenCalled();
     });
+    expect(debugSpy).toHaveBeenCalled();
+  });
+
+  test('should warn on a request from a disallowed origin', async () => {
+    const warnSpy = vi.spyOn(fastify.log, 'warn');
+    await fastify.inject({
+      url: '/api/some-endpoint',
+      headers: { origin: 'https://disallowed.example.com' }
+    });
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      { _origin: 'https://disallowed.example.com' },
+      'Received request from disallowed origin'
+    );
   });
 });

@@ -10,13 +10,13 @@ import {
 } from '@freecodecamp/ui';
 
 type DeleteModalProps = {
-  delete: () => void;
+  delete: (x?: never) => void;
   onHide: () => void;
   show: boolean;
 };
 
 function DeleteModal(props: DeleteModalProps): JSX.Element {
-  const { show, onHide } = props;
+  const { show } = props;
   const email = 'support@freecodecamp.org';
   const { t } = useTranslation();
   const [verifyText, setVerifyText] = useState('');
@@ -27,8 +27,18 @@ function DeleteModal(props: DeleteModalProps): JSX.Element {
     setVerifyText(event.target.value);
   };
 
+  const handleHide = () => {
+    setVerifyText('');
+    props.onHide();
+  };
+
+  const handleDeleteAccount = () => {
+    props.delete();
+    handleHide();
+  };
+
   return (
-    <Modal onClose={onHide} open={show} variant='danger' size='large'>
+    <Modal onClose={handleHide} open={show} variant='danger' size='large'>
       <Modal.Header showCloseButton={true} closeButtonClassNames='close'>
         {t('settings.danger.delete-title')}
       </Modal.Header>
@@ -36,9 +46,9 @@ function DeleteModal(props: DeleteModalProps): JSX.Element {
         <p>{t('settings.danger.delete-p1')}</p>
         <p>{t('settings.danger.delete-p2')}</p>
         <p>
-          <Trans i18nKey='settings.danger.delete-p3'>
+          <Trans i18nKey='settings.danger.delete-p3' values={{ email }}>
             <a href={`mailto:${email}`} title={email}>
-              {{ email }}
+              {'{{email}}'}
             </a>
           </Trans>
         </p>
@@ -48,7 +58,7 @@ function DeleteModal(props: DeleteModalProps): JSX.Element {
           block={true}
           size='large'
           variant='primary'
-          onClick={props.onHide}
+          onClick={handleHide}
           type='button'
         >
           {t('settings.danger.nevermind')}
@@ -68,12 +78,11 @@ function DeleteModal(props: DeleteModalProps): JSX.Element {
           />
         </FormGroup>
         <Spacer size='xs' />
-        {/* @ts-expect-error The UI lib's types don't allow this: https://github.com/freeCodeCamp/ui/issues/473 */}
         <Button
           block={true}
           size='large'
           variant='danger'
-          onClick={props.delete}
+          onClick={handleDeleteAccount}
           disabled={verifyText !== t('settings.danger.verify-delete-text')}
           type='button'
         >

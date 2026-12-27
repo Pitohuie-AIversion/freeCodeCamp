@@ -3,11 +3,15 @@ import { of } from 'rxjs';
 import { filter, ignoreElements, map, switchMap, tap } from 'rxjs/operators';
 import store from 'store';
 
-import { isPoly, setContent } from '../../../../../shared/utils/polyvinyl';
+import { isPoly, setContent } from '@freecodecamp/shared/utils/polyvinyl';
 import { createFlashMessage } from '../../../components/Flash/redux';
 import { FlashMessages } from '../../../components/Flash/redux/flash-messages';
 import { savedChallengesSelector } from '../../../redux/selectors';
 import { actionTypes as appTypes } from '../../../redux/action-types';
+import {
+  getIsDailyCodingChallenge,
+  getDailyCodingChallengeLanguage
+} from '@freecodecamp/shared/config/challenge-types';
 import { actionTypes } from './action-types';
 import { noStoredCodeFound, updateFile } from './actions';
 import { challengeFilesSelector, challengeMetaSelector } from './selectors';
@@ -20,18 +24,24 @@ const legacyPrefixes = [
   'Checkpoint: '
 ];
 const legacyPostfix = 'Val';
+const savedAtPostfix = '-savedAt';
 
 function getCode(id) {
   const code = store.get(id);
   return code ? code : null;
 }
 
+// Code saved before timestamps were stored has no savedAt, so it is treated as
+// older than any saved code from the db.
+function getLocalSavedAt(storageId) {
+  return store.get(storageId + savedAtPostfix) ?? 0;
+}
+
 function getLegacyCode(legacy) {
   const key = legacy + legacyPostfix;
-  let code = null;
   const maybeCode = store.get(key);
   if (maybeCode) {
-    code = '' + maybeCode;
+    const code = '' + maybeCode;
     store.remove(key);
     return code;
   }
@@ -71,8 +81,15 @@ function clearCodeEpic(action$, state$) {
   return action$.pipe(
     ofType(appTypes.submitComplete, actionTypes.resetChallenge),
     tap(() => {
-      const { id } = challengeMetaSelector(state$.value);
-      store.remove(id);
+      const { challengeType, id } = challengeMetaSelector(state$.value);
+      const isDailyCodingChallenge = getIsDailyCodingChallenge(challengeType);
+
+      const storageId = isDailyCodingChallenge
+        ? id + getDailyCodingChallengeLanguage(challengeType)
+        : id;
+
+      store.remove(storageId);
+      store.remove(storageId + savedAtPostfix);
     }),
     ignoreElements()
   );
@@ -84,18 +101,27 @@ function saveCodeEpic(action$, state$) {
     // do not save challenge if code is locked
     map(action => {
       const state = state$.value;
-      const { id } = challengeMetaSelector(state);
+      const { id, challengeType } = challengeMetaSelector(state);
       const challengeFiles = challengeFilesSelector(state);
       try {
-        store.set(id, challengeFiles);
+        const isDailyCodingChallenge = getIsDailyCodingChallenge(challengeType);
+
+        const storageId = isDailyCodingChallenge
+          ? id + getDailyCodingChallengeLanguage(challengeType)
+          : id;
+
+        store.set(storageId, challengeFiles);
+
+        const stored = store.get(storageId);
         const fileKey = challengeFiles[0].fileKey;
         if (
-          store.get(id).find(challengeFile => challengeFile.fileKey === fileKey)
+          stored.find(challengeFile => challengeFile.fileKey === fileKey)
             .contents !==
           challengeFiles.find(challengeFile => challengeFile.fileKey).contents
         ) {
           throw Error('Failed to save to localStorage');
         }
+        store.set(storageId + savedAtPostfix, Date.now());
         return action;
       } catch {
         return { ...action, error: true };
@@ -130,7 +156,15 @@ function loadCodeEpic(action$, state$) {
       const fileKeys = challengeFiles.map(x => x.fileKey);
       const invalidForLegacy = fileKeys.length > 1;
       const { title: legacyKey } = challenge;
-      const codeFound = getCode(id);
+
+      const isDailyCodingChallenge = getIsDailyCodingChallenge(
+        challenge.challengeType
+      );
+      const storageId = isDailyCodingChallenge
+        ? id + getDailyCodingChallengeLanguage(challenge.challengeType)
+        : id;
+
+      const codeFound = getCode(storageId);
 
       // first check if the store (which is synchronized with the db) has saved
       // code
@@ -139,18 +173,21 @@ function loadCodeEpic(action$, state$) {
         return saved.id === challenge.id;
       });
 
-      // if the store is already populated with the saved files, we should not
-      // overwrite them with the local storage data
-      if (savedChallenge) {
+      const isSavedChallengeNewer =
+        savedChallenge?.challengeFiles?.length > 0 &&
+        savedChallenge.lastSavedDate >= getLocalSavedAt(storageId);
+
+      if (isSavedChallengeNewer) {
+        // do nothing (let saved db code stay in editor)
         return of(noStoredCodeFound());
       } else if (codeFound && isFilesAllPoly(codeFound)) {
         finalFiles = challengeFiles.reduce((challengeFiles, challengeFile) => {
-          let foundChallengeFile = {};
+          let foundChallengeFile;
           // TODO: after sufficient time, say 6 months from this commit, we can
           // assume that the majority of users have revisited any pages with old
           // stored code. At this point we can remove everything related to
           // indexjsCode.
-          let indexjsCode = null;
+          let indexjsCode;
           if (Array.isArray(codeFound)) {
             foundChallengeFile = codeFound.find(
               x => x.fileKey === challengeFile.fileKey
@@ -180,7 +217,7 @@ function loadCodeEpic(action$, state$) {
             // Repair the store, by replacing old style code with the repaired
             // file
             store.set(id, [indexjsCode]);
-          } else {
+          } else if (!getIsDailyCodingChallenge(challenge.challengeType)) {
             // The stored code is neither old code nor new, so we do not know
             // how to handle it.  The safest option is to delete it.
             store.remove(id);

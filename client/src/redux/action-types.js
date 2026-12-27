@@ -34,19 +34,20 @@ export const actionTypes = createTypes(
     'updateComplete',
     'updateFailed',
     'updateDonationFormState',
+    'removeModuleChallenges',
     'updateUserToken',
     'postChargeProcessing',
-    'updateAllChallengesInfo',
+    'postChargePending',
     'updateCardRedirecting',
     ...createAsyncTypes('updateCard'),
     ...createAsyncTypes('fetchUser'),
     ...createAsyncTypes('postCharge'),
     ...createAsyncTypes('fetchProfileForUser'),
-    ...createAsyncTypes('acceptTerms'),
     ...createAsyncTypes('showCert'),
     ...createAsyncTypes('reportUser'),
     ...createAsyncTypes('deleteUserToken'),
-    ...createAsyncTypes('saveChallenge')
+    ...createAsyncTypes('saveChallenge'),
+    'fetchUserTimeout'
   ],
   ns
 );

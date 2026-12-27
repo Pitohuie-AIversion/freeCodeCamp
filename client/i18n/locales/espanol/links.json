@@ -3,7 +3,7 @@
   "top-contributors": "https://www.freecodecamp.org/news/freecodecamp-top-contributors/",
   "footer": {
     "about-url": "https://www.freecodecamp.org/espanol/news/acerca-de-freecodecamp-preguntas-frecuentes/",
-    "shop-url": "https://www.freecodecamp.org/shop/",
+    "shop-url": "https://shop.freecodecamp.org/",
     "support-url": "https://www.freecodecamp.org/espanol/news/preguntas-comunes-de-soporte-tecnico/",
     "sponsors-url": "https://www.freecodecamp.org/news/sponsors/",
     "honesty-url": "https://www.freecodecamp.org/espanol/news/politica-de-honestidad-academica/",
@@ -19,16 +19,23 @@
     "one-time-url": "https://paypal.me/freecodecamp"
   },
   "nav": {
-    "contribute": "https://contribute.freecodecamp.org/#/i18n/espanol/index",
-    "forum": "https://forum.freecodecamp.org/c/espanol/",
+    "contribute": "https://contribute.freecodecamp.org/",
+    "forum": "https://forum.freecodecamp.org/",
     "news": "https://freecodecamp.org/espanol/news/",
     "podcast": "https://www.freecodecamp.org/espanol/news/el-podcast-de-freecodecamp-en-espanol/"
   },
   "help": {
-    "HTML-CSS": "Espanol/HTML-CSS",
-    "JavaScript": "Espanol/JavaScript",
-    "Python": "Espanol/Python",
-    "Backend Development": "espanol/ayuda-de-programacion",
-    "English": "English"
+    "HTML-CSS": "curriculum-help",
+    "JavaScript": "curriculum-help",
+    "Python": "curriculum-help",
+    "Backend Development": "curriculum-help",
+    "C-Sharp": "curriculum-help",
+    "English": "curriculum-help",
+    "Spanish Curriculum": "curriculum-help",
+    "Chinese Curriculum": "curriculum-help",
+    "Odin": "curriculum-help",
+    "Euler": "curriculum-help",
+    "Rosetta": "curriculum-help",
+    "General": "curriculum-help"
   }
 }

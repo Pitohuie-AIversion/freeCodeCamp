@@ -1,6 +1,8 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/isolated-user';
 
 import translations from '../client/i18n/locales/english/translations.json';
+
+test.use({ userPreset: 'certified' });
 
 test.describe('Should be shown automatically', () => {
   test.beforeEach(async ({ page }) => {
@@ -22,18 +24,6 @@ test.describe('Should be shown automatically', () => {
     ).toBeVisible();
   });
 
-  test('it can be closed by the Start Coding! button', async ({ page }) => {
-    const dialog = page.getByRole('dialog', {
-      name: translations.learn['project-preview-title']
-    });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTitle('CatPhotoApp preview')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Start Coding!' }).click();
-
-    await expect(dialog).not.toBeVisible();
-  });
-
   test('it can be closed by the close button', async ({ page }) => {
     const dialog = page.getByRole('dialog', {
       name: translations.learn['project-preview-title']
@@ -52,7 +42,7 @@ test.describe('Should be shown automatically', () => {
 test.describe('Should be shown manually', () => {
   test.beforeEach(async ({ page }) => {
     const urlWithProjectPreview =
-      '/learn/full-stack-developer/lab-drum-machine/build-drum-machine';
+      '/learn/javascript-v9/lab-drum-machine/build-drum-machine';
     await page.goto(urlWithProjectPreview);
   });
 

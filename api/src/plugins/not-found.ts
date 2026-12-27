@@ -2,7 +2,7 @@ import type { FastifyPluginCallback } from 'fastify';
 
 import fp from 'fastify-plugin';
 
-import { getRedirectParams } from '../utils/redirection';
+import { getRedirectParams } from '../utils/redirection.js';
 
 /**
  * Plugin for handling missing endpoints.
@@ -15,8 +15,7 @@ const fourOhFour: FastifyPluginCallback = (fastify, _options, done) => {
   // If the request accepts JSON and does not specifically prefer text/html,
   // this will return a 404 JSON response. Everything else will be redirected.
   fastify.setNotFoundHandler((req, reply) => {
-    const logger = fastify.log.child({ req, res: reply });
-    logger.info('User requested path that does not exist');
+    req.log.debug('User requested path that does not exist');
 
     const accepted = req.accepts().type(['json', 'html']);
     if (accepted == 'json') {

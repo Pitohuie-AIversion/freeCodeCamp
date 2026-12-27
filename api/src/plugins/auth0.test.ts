@@ -1,20 +1,37 @@
-const COOKIE_DOMAIN = 'test.com';
+import {
+  describe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  vi,
+  MockInstance
+} from 'vitest';
 import Fastify, { FastifyInstance } from 'fastify';
 
-import { createUserInput } from '../utils/create-user';
-import { AUTH0_DOMAIN, HOME_LOCATION } from '../utils/env';
-import prismaPlugin from '../db/prisma';
-import cookies, { sign, unsign } from './cookies';
-import { auth0Client } from './auth0';
-import redirectWithMessage, { formatMessage } from './redirect-with-message';
-import auth from './auth';
-import bouncer from './bouncer';
-import { newUser } from './__fixtures__/user';
+import { createUserInput } from '../utils/create-user.js';
+import {
+  AUTH0_DOMAIN,
+  HOME_LOCATION,
+  GROWTHBOOK_FASTIFY_API_HOST,
+  GROWTHBOOK_FASTIFY_CLIENT_KEY
+} from '../utils/env.js';
+import prismaPlugin from '../db/prisma.js';
+import cookies, { sign, unsign } from './cookies.js';
+import { auth0Client } from './auth0.js';
+import redirectWithMessage, { formatMessage } from './redirect-with-message.js';
+import auth from './auth.js';
+import bouncer from './bouncer.js';
+import growthBook from './growth-book.js';
+import { newUser } from './__fixtures__/user.js';
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-return
-jest.mock('../utils/env', () => ({
-  ...jest.requireActual('../utils/env'),
-  COOKIE_DOMAIN
+const COOKIE_DOMAIN = 'test.com';
+
+vi.mock('../utils/env', async importOriginal => ({
+  ...(await importOriginal<typeof import('../utils/env.js')>()),
+  COOKIE_DOMAIN: 'test.com'
 }));
 
 describe('auth0 plugin', () => {
@@ -23,20 +40,59 @@ describe('auth0 plugin', () => {
   beforeAll(async () => {
     fastify = Fastify();
 
+    // @ts-expect-error - Only mocks part of the Sentry object.
+    fastify.Sentry = { captureException: () => '' };
+
     await fastify.register(cookies);
     await fastify.register(redirectWithMessage);
     await fastify.register(auth);
     await fastify.register(bouncer);
     await fastify.register(auth0Client);
     await fastify.register(prismaPlugin);
+    await fastify.register(growthBook, {
+      apiHost: GROWTHBOOK_FASTIFY_API_HOST,
+      clientKey: GROWTHBOOK_FASTIFY_CLIENT_KEY
+    });
+  });
+
+  describe('GET /signin/google', () => {
+    test('should redirect directly to Google via Auth0 with connection param', async () => {
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/signin/google'
+      });
+      const redirectUrl = new URL(res.headers.location!);
+      expect(redirectUrl.host).toMatch(AUTH0_DOMAIN);
+      expect(redirectUrl.pathname).toBe('/authorize');
+      expect(redirectUrl.searchParams.get('connection')).toBe('google-oauth2');
+      expect(res.statusCode).toBe(302);
+    });
+
+    test('sets a login-returnto cookie', async () => {
+      const returnTo = 'http://localhost:3000/learn';
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/signin/google',
+        headers: { referer: returnTo }
+      });
+      const cookie = res.cookies.find(c => c.name === 'login-returnto');
+      expect(unsign(cookie!.value).value).toBe(returnTo);
+      expect(cookie).toMatchObject({
+        domain: COOKIE_DOMAIN,
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax'
+      });
+    });
   });
 
   afterAll(async () => {
+    await fastify.prisma.$runCommandRaw({ dropDatabase: 1 });
     await fastify.close();
   });
 
   describe('GET /signin', () => {
-    it('should redirect to the auth0 login page', async () => {
+    test('should redirect to the auth0 login page', async () => {
       const res = await fastify.inject({
         method: 'GET',
         url: '/signin'
@@ -48,7 +104,7 @@ describe('auth0 plugin', () => {
       expect(res.statusCode).toBe(302);
     });
 
-    it('sets a login-returnto cookie', async () => {
+    test('sets a login-returnto cookie', async () => {
       const returnTo = 'http://localhost:3000/learn';
       const res = await fastify.inject({
         method: 'GET',
@@ -71,32 +127,36 @@ describe('auth0 plugin', () => {
 
   describe('GET /auth/auth0/callback', () => {
     const email = 'new@user.com';
-    let getAccessTokenFromAuthorizationCodeFlowSpy: jest.SpyInstance;
-    let userinfoSpy: jest.SpyInstance;
+    let getAccessTokenFromAuthorizationCodeFlowSpy: MockInstance;
+    let userinfoSpy: MockInstance;
+    let captureException: ReturnType<typeof vi.fn>;
 
     const mockAuthSuccess = () => {
       getAccessTokenFromAuthorizationCodeFlowSpy.mockResolvedValueOnce({
         token: 'any token'
       });
-      userinfoSpy.mockResolvedValueOnce(Promise.resolve({ email }));
+      userinfoSpy.mockResolvedValueOnce(
+        Promise.resolve({ email, email_verified: true })
+      );
     };
 
     beforeEach(() => {
-      getAccessTokenFromAuthorizationCodeFlowSpy = jest.spyOn(
+      getAccessTokenFromAuthorizationCodeFlowSpy = vi.spyOn(
         fastify.auth0OAuth,
         'getAccessTokenFromAuthorizationCodeFlow'
       );
-      userinfoSpy = jest.spyOn(fastify.auth0OAuth, 'userinfo');
+      userinfoSpy = vi.spyOn(fastify.auth0OAuth, 'userinfo');
+      captureException = vi.fn();
       // @ts-expect-error - Only mocks part of the Sentry object.
-      fastify.Sentry = { captureException: () => '' };
+      fastify.Sentry = { captureException };
     });
 
     afterEach(async () => {
-      jest.restoreAllMocks();
+      vi.restoreAllMocks();
       await fastify.prisma.user.deleteMany({ where: { email } });
     });
 
-    it('should redirect to the client if authentication fails', async () => {
+    test('should redirect to the client if authentication fails', async () => {
       getAccessTokenFromAuthorizationCodeFlowSpy.mockRejectedValueOnce(
         'any error'
       );
@@ -107,38 +167,41 @@ describe('auth0 plugin', () => {
       });
 
       expect(res.headers.location).toMatch(
-        `${HOME_LOCATION}/learn?${formatMessage({ type: 'danger', content: 'flash.generic-error' })}`
+        `${HOME_LOCATION}/?${formatMessage({ type: 'danger', content: 'flash.generic-error' })}`
       );
       expect(res.statusCode).toBe(302);
+      expect(captureException).toHaveBeenCalledOnce();
     });
 
-    it('should redirect to the client if the state is invalid', async () => {
+    test('should redirect to the client if the state is invalid', async () => {
       const res = await fastify.inject({
         method: 'GET',
         url: '/auth/auth0/callback?state=invalid'
       });
 
       expect(res.headers.location).toMatch(
-        `${HOME_LOCATION}/learn?${formatMessage({ type: 'danger', content: 'flash.generic-error' })}`
+        `${HOME_LOCATION}/?${formatMessage({ type: 'danger', content: 'flash.generic-error' })}`
       );
       expect(res.statusCode).toBe(302);
     });
 
-    it('should log an error if the state is invalid', async () => {
-      jest.spyOn(fastify.log, 'error');
+    test('should log a warning if the state is invalid', async () => {
+      vi.spyOn(fastify.log, 'warn');
       const res = await fastify.inject({
         method: 'GET',
         url: '/auth/auth0/callback?state=invalid'
       });
 
-      expect(fastify.log.error).toHaveBeenCalledWith(
+      expect(fastify.log.warn).toHaveBeenCalledWith(
+        expect.any(Error),
         'Auth failed: invalid state'
       );
       expect(res.statusCode).toBe(302);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
-    it('should log expected Auth0 errors', async () => {
-      jest.spyOn(fastify.log, 'error');
+    test('should log expected Auth0 errors', async () => {
+      vi.spyOn(fastify.log, 'error');
       const auth0Error = Error('Response Error: 403 Forbidden');
       // @ts-expect-error - mocking a hapi/boom error
       auth0Error.data = {
@@ -162,9 +225,66 @@ describe('auth0 plugin', () => {
       );
 
       expect(res.statusCode).toBe(302);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
-    it('should not create a user if the state is invalid', async () => {
+    test('should capture Auth0 errors with reason invalid_request', async () => {
+      vi.spyOn(fastify.log, 'error');
+      const auth0Error = Error('Response Error: 400 Bad Request');
+      // @ts-expect-error - mocking a hapi/boom error
+      auth0Error.data = {
+        payload: {
+          error: 'invalid_request'
+        }
+      };
+
+      getAccessTokenFromAuthorizationCodeFlowSpy.mockRejectedValueOnce(
+        auth0Error
+      );
+
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/auth/auth0/callback?state=invalid'
+      });
+
+      expect(fastify.log.error).toHaveBeenCalledWith(
+        auth0Error,
+        'Auth failed: invalid_request'
+      );
+
+      expect(res.statusCode).toBe(302);
+      expect(captureException).toHaveBeenCalledOnce();
+    });
+
+    test('should capture unexpected Auth0 errors', async () => {
+      vi.spyOn(fastify.log, 'error');
+      const auth0Error = Error('Response Error: 500 Internal Server Error');
+      // @ts-expect-error - mocking a hapi/boom error
+      auth0Error.data = {
+        payload: {
+          error: 'server_error'
+        }
+      };
+
+      getAccessTokenFromAuthorizationCodeFlowSpy.mockRejectedValueOnce(
+        auth0Error
+      );
+
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/auth/auth0/callback?state=invalid'
+      });
+
+      expect(fastify.log.error).toHaveBeenCalledWith(
+        auth0Error,
+        'Auth failed: server_error'
+      );
+
+      expect(res.statusCode).toBe(302);
+      expect(captureException).toHaveBeenCalledOnce();
+    });
+
+    test('should not create a user if the state is invalid', async () => {
       await fastify.inject({
         method: 'GET',
         url: '/auth/auth0/callback?state=invalid'
@@ -173,7 +293,7 @@ describe('auth0 plugin', () => {
       expect(await fastify.prisma.user.count()).toBe(0);
     });
 
-    it('should block requests with "access_denied" error', async () => {
+    test('should block requests with "access_denied" error', async () => {
       const res = await fastify.inject({
         method: 'GET',
         url: '/auth/auth0/callback?error=access_denied&error_description=Access denied from your location'
@@ -193,7 +313,7 @@ describe('auth0 plugin', () => {
       );
     });
 
-    it('creates a user if the state is valid', async () => {
+    test('creates a user if the state is valid', async () => {
       mockAuthSuccess();
       await fastify.inject({
         method: 'GET',
@@ -203,40 +323,137 @@ describe('auth0 plugin', () => {
       expect(await fastify.prisma.user.count()).toBe(1);
     });
 
-    it('handles userinfo errors', async () => {
+    test('handles userinfo errors', async () => {
       getAccessTokenFromAuthorizationCodeFlowSpy.mockResolvedValueOnce({
         token: 'any token'
       });
       userinfoSpy.mockResolvedValueOnce(Promise.reject(Error('any error')));
+      const returnTo = 'https://www.freecodecamp.org/espanol/learn';
+      const count = vi.fn();
+      const distribution = vi.fn();
+      // @ts-expect-error - Only mocks part of the Sentry object.
+      fastify.Sentry = { ...fastify.Sentry, metrics: { count, distribution } };
 
       const res = await fastify.inject({
         method: 'GET',
-        url: '/auth/auth0/callback?state=valid'
+        url: '/auth/auth0/callback?state=valid',
+        cookies: { 'login-returnto': sign(returnTo) }
       });
 
-      expect(res.headers.location).toMatch('/signin');
+      expect(res.headers.location).toMatch(
+        returnTo +
+          `?${formatMessage({ type: 'danger', content: 'flash.generic-error' })}`
+      );
       expect(res.statusCode).toBe(302);
       expect(await fastify.prisma.user.count()).toBe(0);
+      expect(captureException).toHaveBeenCalledOnce();
+      expect(distribution).toHaveBeenCalledWith(
+        'auth.login_latency_ms',
+        expect.any(Number),
+        {
+          unit: 'millisecond',
+          attributes: { provider: 'auth0', result: 'failure' }
+        }
+      );
     });
 
-    it('handles invalid userinfo responses', async () => {
+    test('captures userinfo errors carrying innerError', async () => {
+      getAccessTokenFromAuthorizationCodeFlowSpy.mockResolvedValueOnce({
+        token: 'any token'
+      });
+      userinfoSpy.mockRejectedValueOnce(
+        Object.assign(new Error('upstream'), { innerError: new Error('inner') })
+      );
+      const returnTo = 'https://www.freecodecamp.org/espanol/learn';
+
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/auth/auth0/callback?state=valid',
+        cookies: { 'login-returnto': sign(returnTo) }
+      });
+
+      expect(res.statusCode).toBe(302);
+      expect(captureException).toHaveBeenCalledOnce();
+    });
+
+    test('handles invalid userinfo responses', async () => {
       getAccessTokenFromAuthorizationCodeFlowSpy.mockResolvedValueOnce({
         token: 'any token'
       });
       userinfoSpy.mockResolvedValueOnce(Promise.resolve({}));
+      const returnTo = 'https://www.freecodecamp.org/espanol/learn';
 
       const res = await fastify.inject({
         method: 'GET',
-        url: '/auth/auth0/callback?state=valid'
+        url: '/auth/auth0/callback?state=valid',
+        cookies: { 'login-returnto': sign(returnTo) }
       });
 
-      expect(res.headers.location).toMatch('/signin');
+      expect(res.headers.location).toMatch(
+        returnTo +
+          `?${formatMessage({ type: 'danger', content: 'flash.no-email-in-userinfo' })}`
+      );
       expect(res.statusCode).toBe(302);
       expect(await fastify.prisma.user.count()).toBe(0);
     });
 
-    it('redirects with the signin-success message on success', async () => {
+    test('refuses a sign-in whose email is not verified', async () => {
+      getAccessTokenFromAuthorizationCodeFlowSpy.mockResolvedValueOnce({
+        token: 'any token'
+      });
+      userinfoSpy.mockResolvedValueOnce(
+        Promise.resolve({ email, email_verified: false })
+      );
+      const returnTo = 'https://www.freecodecamp.org/espanol/learn';
+
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/auth/auth0/callback?state=valid',
+        cookies: { 'login-returnto': sign(returnTo) }
+      });
+
+      expect(res.headers.location).toMatch(
+        returnTo +
+          `?${formatMessage({ type: 'danger', content: 'flash.email-not-verified' })}`
+      );
+      expect(res.statusCode).toBe(302);
+      expect(res.headers['set-cookie']).not.toEqual(
+        expect.stringMatching(/jwt_access_token=/)
+      );
+      expect(await fastify.prisma.user.count({ where: { email } })).toBe(0);
+    });
+
+    test.each([
+      ['no email_verified flag', {}],
+      ['a string email_verified flag', { email_verified: 'true' }],
+      ['a numeric email_verified flag', { email_verified: 1 }]
+    ])('refuses a sign-in with %s', async (_label, flag) => {
+      getAccessTokenFromAuthorizationCodeFlowSpy.mockResolvedValueOnce({
+        token: 'any token'
+      });
+      userinfoSpy.mockResolvedValueOnce(Promise.resolve({ email, ...flag }));
+      const returnTo = 'https://www.freecodecamp.org/espanol/learn';
+
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/auth/auth0/callback?state=valid',
+        cookies: { 'login-returnto': sign(returnTo) }
+      });
+
+      expect(res.headers.location).toMatch(
+        returnTo +
+          `?${formatMessage({ type: 'danger', content: 'flash.email-not-verified' })}`
+      );
+      expect(res.statusCode).toBe(302);
+      expect(await fastify.prisma.user.count({ where: { email } })).toBe(0);
+    });
+
+    test('redirects with the signin-success message on success', async () => {
       mockAuthSuccess();
+      const count = vi.fn();
+      const distribution = vi.fn();
+      // @ts-expect-error - Only mocks part of the Sentry object.
+      fastify.Sentry = { ...fastify.Sentry, metrics: { count, distribution } };
 
       const res = await fastify.inject({
         method: 'GET',
@@ -247,9 +464,20 @@ describe('auth0 plugin', () => {
         `?${formatMessage({ type: 'success', content: 'flash.signin-success' })}`
       );
       expect(res.statusCode).toBe(302);
+      expect(count).toHaveBeenCalledWith('auth.login_succeeded', 1, {
+        attributes: { provider: 'auth0' }
+      });
+      expect(distribution).toHaveBeenCalledWith(
+        'auth.login_latency_ms',
+        expect.any(Number),
+        {
+          unit: 'millisecond',
+          attributes: { provider: 'auth0', result: 'success' }
+        }
+      );
     });
 
-    it('should set the jwt_access_token cookie', async () => {
+    test('should set the jwt_access_token cookie', async () => {
       mockAuthSuccess();
 
       const res = await fastify.inject({
@@ -262,7 +490,7 @@ describe('auth0 plugin', () => {
       );
     });
 
-    it('should use the login-returnto cookie if present and valid', async () => {
+    test('should use the login-returnto cookie if present and valid', async () => {
       mockAuthSuccess();
       await fastify.prisma.user.create({
         data: { ...createUserInput(email), acceptedPrivacyTerms: true }
@@ -289,7 +517,24 @@ describe('auth0 plugin', () => {
       );
     });
 
-    it('should redirect home if the login-returnto cookie is invalid', async () => {
+    test('should redirect to learn if the user has signed in from the landing page', async () => {
+      mockAuthSuccess();
+
+      const returnTo = 'https://www.freecodecamp.org/';
+      const res = await fastify.inject({
+        method: 'GET',
+        url: '/auth/auth0/callback?state=valid',
+        cookies: {
+          'login-returnto': sign(returnTo)
+        }
+      });
+
+      expect(res.headers.location).toEqual(
+        expect.stringContaining('https://www.freecodecamp.org/learn?')
+      );
+    });
+
+    test('should redirect home if the login-returnto cookie is invalid', async () => {
       mockAuthSuccess();
       const returnTo = 'https://www.evilcodecamp.org/espanol/learn';
       // /signin sets the cookie
@@ -311,27 +556,7 @@ describe('auth0 plugin', () => {
       expect(res.headers.location).toMatch(HOME_LOCATION);
     });
 
-    it('should redirect to email-sign-up if the user has not acceptedPrivacyTerms', async () => {
-      mockAuthSuccess();
-      // Using an italian path to make sure redirection works.
-      const italianReturnTo = 'https://www.freecodecamp.org/italian/settings';
-
-      const res = await fastify.inject({
-        method: 'GET',
-        url: '/auth/auth0/callback?state=valid',
-        cookies: {
-          'login-returnto': sign(italianReturnTo)
-        }
-      });
-
-      expect(res.headers.location).toEqual(
-        expect.stringContaining(
-          'https://www.freecodecamp.org/italian/email-sign-up?'
-        )
-      );
-    });
-
-    it('should populate the user with the correct data', async () => {
+    test('should populate the user with the correct data', async () => {
       mockAuthSuccess();
 
       await fastify.inject({

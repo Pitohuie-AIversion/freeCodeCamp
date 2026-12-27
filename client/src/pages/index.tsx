@@ -1,34 +1,30 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useGrowthBook } from '@growthbook/growthbook-react';
+import { useSelector } from 'react-redux';
 import SEO from '../components/seo';
-import { Loader } from '../components/helpers';
+import { userFetchStateSelector } from '../redux/selectors';
+import type { UserFetchState } from '../redux/prop-types';
 import LandingTop from '../components/landing/components/landing-top';
-import LandingTopB from '../components/landing/components/landing-top-b';
-import AsSeenIn from '../components/landing/components/as-seen-in';
 import Testimonials from '../components/landing/components/testimonials';
 import Certifications from '../components/landing/components/certifications';
+import LandingCatalog from '../components/landing/components/landing-catalog';
 import Faq from '../components/landing/components/faq';
 import Benefits from '../components/landing/components/benefits';
+
 import '../components/landing/landing.css';
 
-type LandingProps = {
-  showLandingPageRedesign: boolean;
-  showBenefitsSection: boolean;
-};
-
-const Landing = ({
-  showLandingPageRedesign,
-  showBenefitsSection
-}: LandingProps) => (
+const Landing = ({ isReady }: { isReady: boolean }) => (
   <main
-    className={`landing-page ${showLandingPageRedesign ? 'landing-page-b' : ''}`}
+    id='landing-content'
+    data-testid='landing-content'
+    className={`landing-page`}
   >
-    {showLandingPageRedesign ? <LandingTopB /> : <LandingTop />}
-    {showBenefitsSection ? <Benefits /> : <AsSeenIn />}
-
+    <LandingTop isReady={isReady} />
+    <Benefits />
     <Testimonials />
     <Certifications />
+    <LandingCatalog />
     <Faq />
   </main>
 );
@@ -36,33 +32,21 @@ const Landing = ({
 function IndexPage(): JSX.Element {
   const { t } = useTranslation();
   const growthbook = useGrowthBook();
-  if (growthbook && growthbook.ready) {
-    const showLandingPageRedesign = growthbook.getFeatureValue(
-      'landing-page-redesign',
-      false
-    );
-    const showBenefitsSection = growthbook.getFeatureValue(
-      'show-benefits',
-      false
-    );
-    growthbook.getFeatureValue('landing-aa-test', false);
-    return (
-      <>
-        <SEO title={t('metaTags:title')} />
-        <Landing
-          showLandingPageRedesign={showLandingPageRedesign}
-          showBenefitsSection={showBenefitsSection}
-        />
-      </>
-    );
-  } else {
-    return (
-      <>
-        <SEO title={t('metaTags:title')} />
-        <Loader fullScreen={true} />
-      </>
-    );
+  const { complete } = useSelector<unknown, UserFetchState>(
+    userFetchStateSelector
+  );
+  const isReady = complete && !!growthbook?.ready;
+
+  if (isReady) {
+    growthbook?.getFeatureValue('landing-aa-test', false);
   }
+
+  return (
+    <>
+      <SEO title={t('metaTags:title')} />
+      <Landing isReady={isReady} />
+    </>
+  );
 }
 
 IndexPage.displayName = 'IndexPage';

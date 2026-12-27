@@ -1,26 +1,28 @@
-import { Portfolio } from '@prisma/client';
+import { Experience, Portfolio } from '@prisma/client';
 import { type FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
-import { ObjectId } from 'mongodb';
-import _ from 'lodash';
+import { ObjectId } from 'bson';
+import { omit } from 'lodash-es';
 
-import { isRestricted } from '../helpers/is-restricted';
-import * as schemas from '../../schemas';
-import { splitUser } from '../helpers/user-utils';
+import { isRestricted } from '../helpers/is-restricted.js';
+import * as schemas from '../../schemas.js';
+import { splitUser } from '../helpers/user-utils.js';
 import {
   normalizeChallenges,
-  NormalizedChallenge,
+  type NormalizedChallenge,
   normalizeFlags,
   normalizeProfileUI,
   normalizeTwitter,
-  removeNulls
-} from '../../utils/normalize';
+  normalizeBluesky,
+  removeNulls,
+  type NoNullProperties
+} from '../../utils/normalize.js';
 import {
   Calendar,
   getCalendar,
   getPoints,
   ProgressTimestamp
-} from '../../utils/progress';
-import { challengeTypes } from '../../../../shared/config/challenge-types';
+} from '../../utils/progress.js';
+import { challengeTypes } from '@freecodecamp/shared/config/challenge-types';
 
 type ProfileUI = Partial<{
   isLocked: boolean;
@@ -32,6 +34,7 @@ type ProfileUI = Partial<{
   showName: boolean;
   showPoints: boolean;
   showPortfolio: boolean;
+  showExperience: boolean;
   showTimeLine: boolean;
 }>;
 
@@ -46,6 +49,7 @@ type RawUser = {
   name: string;
   points: number;
   portfolio: Portfolio[];
+  experience: NoNullProperties<Experience>[];
   profileUI: ProfileUI;
 };
 
@@ -64,6 +68,7 @@ export const replacePrivateData = (user: RawUser) => {
     showName,
     showPoints,
     showPortfolio,
+    showExperience,
     showTimeLine
   } = user.profileUI;
 
@@ -82,7 +87,8 @@ export const replacePrivateData = (user: RawUser) => {
     location: showLocation ? user.location : '',
     name: showName ? user.name : '',
     points: showPoints ? user.points : null,
-    portfolio: showPortfolio ? user.portfolio : []
+    portfolio: showPortfolio ? user.portfolio : [],
+    experience: showExperience ? user.experience : []
   };
 };
 
@@ -120,8 +126,10 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
       }
     },
     async (req, reply) => {
-      const logger = fastify.log.child({ req, res: reply });
-      logger.info({ username: req.query.username });
+      req.log.debug(
+        { username: req.query.username },
+        'Fetching public profile'
+      );
       // TODO(Post-MVP): look for duplicates unless we can make username unique in the db.
       const user = await fastify.prisma.user.findFirst({
         where: { username: req.query.username }
@@ -130,14 +138,14 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
       });
 
       if (!user) {
-        logger.warn('User not found');
+        req.log.warn('User not found');
         void reply.code(404);
         return reply.send({});
       }
 
       const [flags, rest] = splitUser(user);
 
-      const publicUser = _.omit(rest, [
+      const publicUser = omit(rest, [
         'currentChallengeId',
         'email',
         'emailVerified',
@@ -150,7 +158,6 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
         'unsubscribeId',
         'donationEmails',
         'externalId',
-        'usernameDisplay',
         'isBanned'
       ]);
 
@@ -166,7 +173,8 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
               [user.username]: {
                 isLocked: true,
                 profileUI: normalizedProfileUI,
-                username: user.username
+                username: user.username,
+                usernameDisplay: user.usernameDisplay || user.username
               }
             }
           },
@@ -174,8 +182,7 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
         });
       } else {
         const progressTimestamps = user.progressTimestamps as
-          | ProgressTimestamp[]
-          | null;
+          ProgressTimestamp[] | null;
         const sharedUser = replacePrivateData({
           ...user,
           calendar: getCalendar(progressTimestamps),
@@ -184,7 +191,8 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
           joinDate: new ObjectId(user.id).getTimestamp().toISOString(),
           name: user.name ?? '',
           points: getPoints(progressTimestamps),
-          profileUI: normalizedProfileUI
+          profileUI: normalizedProfileUI,
+          experience: user.experience.map(removeNulls) ?? []
         });
 
         const returnedUser = {
@@ -197,11 +205,13 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
           // setting control it? Same applies to website, githubProfile,
           // and linkedin.
           twitter: normalizeTwitter(user.twitter),
-          yearsTopContributor: user.yearsTopContributor
+          bluesky: normalizeBluesky(user.bluesky),
+          yearsTopContributor: user.yearsTopContributor,
+          usernameDisplay: user.usernameDisplay || user.username
         };
         return reply.send({
           // TODO(Post-MVP): just return a user object (i.e. returnedUser) and
-          // isLocked: false. The there should be no need for Type.Union in the
+          // isLocked: false. There should be no need for Type.Union in the
           // schema. Alternatively, have the user object be nullable and don't
           // bother with isLocked.
           entities: {
@@ -220,13 +230,9 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
       attachValidation: true
     },
     async (req, reply) => {
-      const logger = fastify.log.child({ req, res: reply });
-
       if (req.validationError) {
         void reply.code(400);
-        logger
-          .child({ res: reply })
-          .warn('Validation error: No username provided');
+        req.log.warn('Validation error: No username provided');
         return await reply.send({
           type: 'danger',
           message: 'username parameter is required'
@@ -236,7 +242,7 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
       const username = req.query.username.toLowerCase();
 
       if (isRestricted(username)) {
-        logger.info(`Restricted username: ${username}`);
+        req.log.debug({ username }, 'Restricted username');
         return await reply.send({ exists: true });
       }
 
@@ -246,9 +252,9 @@ export const userPublicGetRoutes: FastifyPluginCallbackTypebox = (
         })) > 0;
 
       if (exists) {
-        logger.info(`User exists for username: ${username}`);
+        req.log.debug({ username }, 'User exists for username');
       } else {
-        logger.info(`User does not exist for username: ${username}`);
+        req.log.debug({ username }, 'User does not exist for username');
       }
       await reply.send({ exists });
     }

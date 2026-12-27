@@ -1,11 +1,21 @@
 import {
+  describe,
+  it,
+  test,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  vi
+} from 'vitest';
+import {
   defaultUserEmail,
   defaultUserId,
   resetDefaultUser,
   setupServer,
   superRequest
-} from '../../../jest.utils';
-import { getFallbackFullStackDate } from '../helpers/certificate-utils';
+} from '../../../vitest.utils.js';
+import { getFallbackFullStackDate } from '../helpers/certificate-utils.js';
 
 const DATE_NOW = Date.now();
 
@@ -16,14 +26,12 @@ describe('certificate routes', () => {
     beforeAll(async () => {
       await resetDefaultUser();
 
-      jest.useFakeTimers({
-        doNotFake: ['nextTick']
-      });
-      jest.setSystemTime(DATE_NOW);
+      vi.useFakeTimers();
+      vi.setSystemTime(DATE_NOW);
     });
 
     afterAll(() => {
-      jest.useRealTimers();
+      vi.useRealTimers();
     });
 
     describe('GET /certificate/showCert/:username/:certSlug', () => {
@@ -33,7 +41,6 @@ describe('certificate routes', () => {
           data: {
             username: 'foobar',
             name: 'foobar',
-            isHonest: true,
             isBanned: false,
             isCheater: false,
             profileUI: { isLocked: false, showCerts: true, showTimeLine: true }
@@ -41,6 +48,13 @@ describe('certificate routes', () => {
         });
       });
       test('should return user not found if the user cannot be found', async () => {
+        const count = vi.fn();
+        const originalSentry = fastifyTestInstance.Sentry;
+        fastifyTestInstance.Sentry = {
+          ...originalSentry,
+          metrics: { ...originalSentry.metrics, count }
+        };
+
         const response = await superRequest(
           '/certificate/showCert/not-a-valid-user-name/javascript-algorithms-and-data-structures',
           {
@@ -57,6 +71,15 @@ describe('certificate routes', () => {
           ]
         });
         expect(response.status).toBe(200);
+        expect(count).toHaveBeenCalledWith(
+          'certificate.public_view_blocked',
+          1,
+          {
+            attributes: { reason: 'user_not_found' }
+          }
+        );
+
+        fastifyTestInstance.Sentry = originalSentry;
       });
       test('should ask user to add name if there is no name', async () => {
         await fastifyTestInstance.prisma.user.update({
@@ -116,28 +139,6 @@ describe('certificate routes', () => {
             {
               type: 'info',
               message: 'flash.not-eligible'
-            }
-          ]
-        });
-        expect(response.status).toBe(200);
-      });
-      test('should return not honest if user is not honest', async () => {
-        await fastifyTestInstance.prisma.user.update({
-          where: { id: defaultUserId },
-          data: { isHonest: false }
-        });
-        const response = await superRequest(
-          '/certificate/showCert/foobar/javascript-algorithms-and-data-structures',
-          {
-            method: 'GET'
-          }
-        );
-        expect(response.body).toEqual({
-          messages: [
-            {
-              type: 'info',
-              message: 'flash.not-honest',
-              variables: { username: 'foobar' }
             }
           ]
         });
@@ -218,6 +219,13 @@ describe('certificate routes', () => {
       });
 
       test('should not return user full name if `showName` is `false`', async () => {
+        const count = vi.fn();
+        const originalSentry = fastifyTestInstance.Sentry;
+        fastifyTestInstance.Sentry = {
+          ...originalSentry,
+          metrics: { ...originalSentry.metrics, count }
+        };
+
         await fastifyTestInstance.prisma.user.update({
           where: { id: defaultUserId },
           data: {
@@ -248,9 +256,24 @@ describe('certificate routes', () => {
         expect(response.body).toHaveProperty('username', 'foobar');
         expect(response.body).not.toHaveProperty('name');
         expect(response.status).toBe(200);
+        expect(count).toHaveBeenCalledWith('certificate.public_viewed', 1, {
+          attributes: {
+            certSlug: 'javascript-algorithms-and-data-structures',
+            nameVisibility: 'hidden'
+          }
+        });
+
+        fastifyTestInstance.Sentry = originalSentry;
       });
 
       test('should return user full name if `showName` is `true`', async () => {
+        const count = vi.fn();
+        const originalSentry = fastifyTestInstance.Sentry;
+        fastifyTestInstance.Sentry = {
+          ...originalSentry,
+          metrics: { ...originalSentry.metrics, count }
+        };
+
         await fastifyTestInstance.prisma.user.update({
           where: { id: defaultUserId },
           data: {
@@ -279,11 +302,26 @@ describe('certificate routes', () => {
 
         expect(response.body).toHaveProperty('name', 'foobar');
         expect(response.status).toBe(200);
+        expect(count).toHaveBeenCalledWith('certificate.public_viewed', 1, {
+          attributes: {
+            certSlug: 'javascript-algorithms-and-data-structures',
+            nameVisibility: 'shown'
+          }
+        });
+
+        fastifyTestInstance.Sentry = originalSentry;
       });
 
       test('should return cert-not-found if there is no cert with that slug', async () => {
+        const count = vi.fn();
+        const originalSentry = fastifyTestInstance.Sentry;
+        fastifyTestInstance.Sentry = {
+          ...originalSentry,
+          metrics: { ...originalSentry.metrics, count }
+        };
+
         const response = await superRequest(
-          '/certificate/showCert/foobar/not-a-valid-cert-slug',
+          '/certificate/showCert/foobar/isPrototypeOf',
           {
             method: 'GET'
           }
@@ -293,11 +331,20 @@ describe('certificate routes', () => {
             {
               type: 'info',
               message: 'flash.cert-not-found',
-              variables: { certSlug: 'not-a-valid-cert-slug' }
+              variables: { certSlug: 'isPrototypeOf' }
             }
           ]
         });
         expect(response.status).toBe(404);
+        expect(count).toHaveBeenCalledWith(
+          'certificate.public_view_blocked',
+          1,
+          {
+            attributes: { reason: 'unknown_cert_slug' }
+          }
+        );
+
+        fastifyTestInstance.Sentry = originalSentry;
       });
     });
   });

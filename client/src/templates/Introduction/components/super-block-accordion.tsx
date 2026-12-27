@@ -1,31 +1,54 @@
-import React, { ReactNode, useMemo } from 'react';
+import React, { ReactNode, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-// TODO: Add this component to freecodecamp/ui and remove this dependency
-import { Disclosure } from '@headlessui/react';
 
-import { SuperBlocks } from '../../../../../shared/config/curriculum';
+import { SuperBlocks } from '@freecodecamp/shared/config/curriculum';
 import DropDown from '../../../assets/icons/dropdown';
-// TODO: See if there's a nice way to incorporate the structure into data Gatsby
-// sources from the curriculum, rather than importing it directly.
-import superBlockStructure from '../../../../../curriculum/superblock-structure/full-stack.json';
+import Reset from '../../../assets/icons/reset';
+import type { ChapterBasedSuperBlockStructure } from '../../../redux/prop-types';
 import { ChapterIcon } from '../../../assets/chapter-icon';
-import { BlockLayouts, BlockTypes } from '../../../../../shared/config/blocks';
-import { FsdChapters } from '../../../../../shared/config/chapters';
-import { type Module } from '../../../../../shared/config/modules';
+import { type Chapter } from '@freecodecamp/shared/config/chapters';
+import { Link } from '../../../components/helpers';
+import { BlockLayouts, BlockLabel } from '@freecodecamp/shared/config/blocks';
+import { FsdChapters } from '@freecodecamp/shared/config/chapters';
+import { type Module } from '@freecodecamp/shared/config/modules';
 import envData from '../../../../config/env.json';
+import { useDispatch } from 'react-redux';
+import { removeModuleChallenges } from '../../../redux/actions';
+import { Element } from 'react-scroll';
 import Block from './block';
+import BlockHeader from './block-header';
 import CheckMark from './check-mark';
+import { default as BlockLabelComponent } from './block-label';
+import ResetProgressModal from './reset-progress-modal';
 
 import './super-block-accordion.css';
 
 const { showUpcomingChanges } = envData;
 
+// Former cert projects in these superblocks show the optional project prefix
+const optionalProjectSuperBlocks: SuperBlocks[] = [
+  SuperBlocks.PythonProgrammingFundamentals,
+  SuperBlocks.AlgorithmsAndDataStructures,
+  SuperBlocks.HtmlCssJavascript,
+  SuperBlocks.RespWebDesignV9,
+  SuperBlocks.JsV9,
+  SuperBlocks.FrontEndDevLibsV9,
+  SuperBlocks.RelationalDbV9,
+  SuperBlocks.BackEndDevApisV9
+];
+
 interface ChapterProps {
   dashedName: string;
   children: ReactNode;
+  comingSoon?: boolean;
   isExpanded: boolean;
   totalSteps: number;
   completedSteps: number;
+  superBlock: SuperBlocks;
+  isLinkChapter?: boolean;
+  examSlug?: string;
+  blockDashedNames: string[];
+  onResetComplete: (removedChallengeIds: string[]) => void;
 }
 
 interface ModuleProps {
@@ -34,113 +57,179 @@ interface ModuleProps {
   isExpanded: boolean;
   totalSteps: number;
   completedSteps: number;
+  superBlock: SuperBlocks;
+  comingSoon: boolean;
+  blockDashedNames: string[];
+  onResetComplete: (removedChallengeIds: string[]) => void;
 }
 
 interface Challenge {
   id: string;
   block: string;
-  blockType: BlockTypes;
+  blockLabel?: BlockLabel;
   title: string;
   fields: { slug: string };
   dashedName: string;
   challengeType: number;
   blockLayout: BlockLayouts;
-  superBlock: SuperBlocks;
+}
+
+interface PopulatedBlock {
+  name: string;
+  blockLabel: BlockLabel | null;
+  challenges: Challenge[];
+}
+
+interface PopulatedModule {
+  name: string;
+  comingSoon?: boolean;
+  moduleType?: Module['moduleType'];
+  blocks: PopulatedBlock[];
+}
+
+interface PopulatedChapter {
+  name: string;
+  comingSoon?: boolean;
+  modules: PopulatedModule[];
 }
 
 interface SuperBlockAccordionProps {
   challenges: Challenge[];
   superBlock: SuperBlocks;
+  structure: ChapterBasedSuperBlockStructure;
   chosenBlock: string;
   completedChallengeIds: string[];
+  /**
+   * When true, expands all chapters and modules and hides those with no matching challenges.
+   * Used during search/filter.
+   */
+  expandAll?: boolean;
 }
-
-const modules = superBlockStructure.chapters.flatMap<Module>(
-  ({ modules }) => modules
-);
-const chapters = superBlockStructure.chapters;
-
-const isLinkModule = (name: string) => {
-  const module = modules.find(module => module.dashedName === name);
-
-  return module?.moduleType === 'review';
-};
-
-const isLinkChapter = (name: string) => {
-  const chapter = chapters.find(chapter => chapter.dashedName === name);
-
-  return chapter?.chapterType === 'exam';
-};
-
-const getBlockToChapterMap = () => {
-  const blockToChapterMap = new Map<string, string>();
-  chapters.forEach(chapter => {
-    chapter.modules.forEach(module => {
-      module.blocks.forEach(block => {
-        blockToChapterMap.set(block.dashedName, chapter.dashedName);
-      });
-    });
-  });
-
-  return blockToChapterMap;
-};
-
-const getBlockToModuleMap = () => {
-  const blockToModuleMap = new Map<string, string>();
-  modules.forEach(module => {
-    module.blocks.forEach(block => {
-      blockToModuleMap.set(block.dashedName, module.dashedName);
-    });
-  });
-
-  return blockToModuleMap;
-};
-
-const blockToChapterMap = getBlockToChapterMap();
-const blockToModuleMap = getBlockToModuleMap();
 
 const Chapter = ({
   dashedName,
   children,
   isExpanded,
+  comingSoon,
   totalSteps,
-  completedSteps
+  completedSteps,
+  superBlock,
+  isLinkChapter,
+  examSlug,
+  blockDashedNames,
+  onResetComplete
 }: ChapterProps) => {
   const { t } = useTranslation();
-  const isComplete = completedSteps === totalSteps;
+  const [open, setOpen] = useState(isExpanded);
+  const [showResetModal, setShowResetModal] = useState(false);
+
+  useEffect(() => {
+    setOpen(isExpanded);
+  }, [isExpanded]);
+
+  const panelId = `chapter-panel-${dashedName}`;
+  const isComplete = completedSteps === totalSteps && totalSteps > 0;
+  const chapterLabel = t(`intro:${superBlock}.chapters.${dashedName}`);
+  const showResetButton = !comingSoon && !isLinkChapter;
+  const isResetDisabled = completedSteps === 0;
+
+  const handleResetClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setShowResetModal(true);
+  };
+
+  const handleResetModalClose = () => {
+    setShowResetModal(false);
+  };
+
+  const toggleOpen = () => setOpen(o => !o);
+
+  const resetButton = showResetButton ? (
+    <button
+      className='block-reset-button'
+      onClick={handleResetClick}
+      aria-label={t('learn.reset-progress-aria-chapter', {
+        chapterLabel
+      })}
+      type='button'
+      disabled={isResetDisabled}
+    >
+      <Reset />
+    </button>
+  ) : null;
+
+  const chapterButtonLeftContent = (
+    <div className='chapter-button-left'>
+      <span className='checkmark-wrap chapter-checkmark-wrap'>
+        <CheckMark isCompleted={isComplete} />
+      </span>
+      <ChapterIcon className='map-icon' chapter={dashedName as FsdChapters} />
+      {chapterLabel}
+      {isLinkChapter && examSlug && (
+        <BlockLabelComponent blockLabel={BlockLabel.exam} />
+      )}
+    </div>
+  );
+
+  const chapterButtonRightContent = (
+    <div className='chapter-button-right'>
+      {!comingSoon && !isLinkChapter && (
+        <span className='chapter-steps'>
+          {t('learn.steps-completed', {
+            totalSteps,
+            completedSteps
+          })}
+        </span>
+      )}
+      <span className='dropdown-wrap'>{!isLinkChapter && <DropDown />}</span>
+    </div>
+  );
+
+  if (isLinkChapter && examSlug) {
+    return (
+      <li className='chapter'>
+        <Link
+          className='chapter-header-wrapper chapter-link'
+          data-playwright-test-label='chapter-button'
+          to={examSlug}
+        >
+          {chapterButtonLeftContent}
+          {chapterButtonRightContent}
+        </Link>
+      </li>
+    );
+  }
 
   return (
-    <Disclosure as='li' className='chapter' defaultOpen={isExpanded}>
-      <Disclosure.Button
-        className='chapter-button'
-        data-playwright-test-label='chapter-button'
-      >
-        <div className='chapter-button-left'>
-          <ChapterIcon
-            className='map-icon'
-            chapter={dashedName as FsdChapters}
-          />
-          {t(`intro:full-stack-developer.chapters.${dashedName}`)}
-        </div>
-        <div className='chapter-button-right'>
-          <span className='chapter-steps'>
-            {t('learn.steps-completed', {
-              totalSteps,
-              completedSteps
-            })}
-          </span>
-          <span className='checkmark-wrap chapter-checkmark-wrap'>
-            <CheckMark isCompleted={isComplete} />
-          </span>
-          <span className='dropdown-wrap'>
-            <DropDown />
-          </span>
-        </div>
-      </Disclosure.Button>
-      <Disclosure.Panel as='ul' className='chapter-panel'>
-        {children}
-      </Disclosure.Panel>
-    </Disclosure>
+    <li className='chapter'>
+      <div className='chapter-header-wrapper'>
+        <button
+          aria-controls={panelId}
+          aria-expanded={open}
+          className='chapter-button chapter-button-main'
+          data-playwright-test-label='chapter-button'
+          onClick={toggleOpen}
+          type='button'
+        >
+          {chapterButtonLeftContent}
+          {chapterButtonRightContent}
+        </button>
+        {resetButton}
+      </div>
+      {open && (
+        <ul className='chapter-panel' id={panelId}>
+          {children}
+        </ul>
+      )}
+      <ResetProgressModal
+        blockTitle={chapterLabel}
+        blockDashedName={blockDashedNames}
+        superBlock={superBlock}
+        show={showResetModal}
+        onHide={handleResetModalClose}
+        onResetComplete={onResetComplete}
+      />
+    </li>
   );
 };
 
@@ -149,132 +238,296 @@ const Module = ({
   children,
   isExpanded,
   totalSteps,
-  completedSteps
+  completedSteps,
+  superBlock,
+  comingSoon,
+  blockDashedNames,
+  onResetComplete
 }: ModuleProps) => {
   const { t } = useTranslation();
-  const isComplete = completedSteps === totalSteps;
+  const [open, setOpen] = useState(isExpanded);
+  const [showResetModal, setShowResetModal] = useState(false);
+
+  useEffect(() => {
+    setOpen(isExpanded);
+  }, [isExpanded]);
+
+  const panelId = `module-panel-${dashedName}`;
+  const isComplete = totalSteps === 0 ? false : completedSteps === totalSteps;
+  const moduleLabel = t(`intro:${superBlock}.modules.${dashedName}`);
+  const { note, intro } = t(`intro:${superBlock}.module-intros.${dashedName}`, {
+    returnObjects: true
+  }) as {
+    note: string;
+    intro: string[];
+  };
+
+  const showModuleContent = !(comingSoon && !showUpcomingChanges);
+  const showResetButton = !comingSoon;
+  const isResetDisabled = completedSteps === 0;
+
+  const handleResetClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setShowResetModal(true);
+  };
+
+  const handleResetModalClose = () => {
+    setShowResetModal(false);
+  };
+
+  const toggleOpen = () => setOpen(o => !o);
+
+  const resetButton = showResetButton ? (
+    <button
+      className='block-reset-button'
+      onClick={handleResetClick}
+      aria-label={t('learn.reset-progress-aria-module', { moduleLabel })}
+      type='button'
+      disabled={isResetDisabled}
+    >
+      <Reset />
+    </button>
+  ) : null;
 
   return (
-    <Disclosure as='li' defaultOpen={isExpanded}>
-      <Disclosure.Button className='module-button'>
-        <div className='module-button-left'>
-          <span className='dropdown-wrap'>
-            <DropDown />
-          </span>
-          {t(`intro:full-stack-developer.modules.${dashedName}`)}
-        </div>
-        <div className='module-button-right'>
-          <span className='module-steps'>
-            {t('learn.steps-completed', {
-              totalSteps,
-              completedSteps
-            })}
-          </span>
-          <span className='checkmark-wrap'>
-            <CheckMark isCompleted={isComplete} />
-          </span>
-        </div>
-      </Disclosure.Button>
-      <Disclosure.Panel as='ul' className='module-panel'>
-        {children}
-      </Disclosure.Panel>
-    </Disclosure>
-  );
-};
-
-const ComingSoon = ({ children }: { children: ReactNode }) => {
-  const { t } = useTranslation();
-  return (
-    <li className='coming-soon'>
-      {children} <span className='badge'>{t('misc.coming-soon')}</span>
+    <li>
+      <div className='module-header-wrapper'>
+        <button
+          aria-controls={panelId}
+          aria-expanded={open}
+          className='module-button module-button-main'
+          onClick={toggleOpen}
+          type='button'
+          data-testid='module-button'
+        >
+          <div className='module-button-left'>
+            <span className='dropdown-wrap'>
+              <DropDown />
+            </span>
+            <span className='checkmark-wrap'>
+              <CheckMark isCompleted={isComplete} />
+            </span>
+            {moduleLabel}
+          </div>
+          {!comingSoon && !!totalSteps && (
+            <span className='module-steps'>
+              {t('learn.steps-completed', {
+                completedSteps,
+                totalSteps
+              })}
+            </span>
+          )}
+        </button>
+        {resetButton}
+      </div>
+      {open && (
+        <ul className='module-panel' id={panelId}>
+          {comingSoon && (
+            <div className='module-intro'>
+              {note && (
+                <p>
+                  <b>{note}</b>
+                </p>
+              )}
+              {intro?.length &&
+                intro.map(ntro => (
+                  <p dangerouslySetInnerHTML={{ __html: ntro }} key={ntro} />
+                ))}
+            </div>
+          )}
+          {showModuleContent && children}
+        </ul>
+      )}
+      <ResetProgressModal
+        blockTitle={moduleLabel}
+        blockDashedName={blockDashedNames}
+        superBlock={superBlock}
+        show={showResetModal}
+        onHide={handleResetModalClose}
+        onResetComplete={onResetComplete}
+      />
     </li>
   );
 };
 
-const LinkBlock = ({
+const LinkModule = ({
   superBlock,
-  challenges
+  challenges,
+  accordion,
+  moduleType,
+  expandAll
 }: {
   superBlock: SuperBlocks;
   challenges?: Challenge[];
-}) =>
-  challenges?.length ? (
+  accordion: boolean;
+  moduleType?: Module['moduleType'];
+  expandAll?: boolean;
+}) => {
+  if (!challenges?.length) return null;
+
+  const label = moduleType ?? challenges[0].blockLabel;
+  const isOptionalProject =
+    moduleType === BlockLabel.lab &&
+    optionalProjectSuperBlocks.includes(superBlock);
+
+  return (
     <li className='link-block'>
       <Block
         block={challenges[0].block}
-        blockType={challenges[0].blockType}
+        blockLabel={label || null}
         challenges={challenges}
         superBlock={superBlock}
+        accordion={accordion}
+        isOptionalProject={isOptionalProject}
+        expandAll={expandAll}
       />
     </li>
-  ) : null;
+  );
+};
+
+// Renders each challenge as its own link row, matching the rows of single
+// challenge blocks.
+const ChallengeLinks = ({
+  block,
+  challenges,
+  completedChallengeIds
+}: {
+  block: string;
+  challenges: Challenge[];
+  completedChallengeIds: string[];
+}) => {
+  const { t } = useTranslation();
+
+  const handleLinkClick = () => {
+    window.history.pushState(null, '', `#${block}`);
+  };
+
+  return (
+    <>
+      {challenges.map((challenge, index) => {
+        const isCompleted = completedChallengeIds.includes(challenge.id);
+
+        return (
+          <li key={challenge.id}>
+            {index === 0 && (
+              <Element name={block}>
+                <span className='hide-scrollable-anchor'></span>
+              </Element>
+            )}
+            <BlockHeader
+              blockDashed={challenge.dashedName}
+              blockTitle={challenge.title}
+              blockLabel={null}
+              completedCount={isCompleted ? 1 : 0}
+              courseCompletionStatus={t(
+                isCompleted ? 'learn.completed' : 'learn.not-started'
+              )}
+              handleClick={handleLinkClick}
+              isCompleted={isCompleted}
+              isExpanded={false}
+              percentageCompleted={isCompleted ? 100 : 0}
+              accordion
+              blockUrl={challenge.fields.slug}
+              onLinkClick={handleLinkClick}
+            />
+          </li>
+        );
+      })}
+    </>
+  );
+};
 
 export const SuperBlockAccordion = ({
   challenges,
   superBlock,
+  structure,
   chosenBlock,
-  completedChallengeIds
+  completedChallengeIds,
+  expandAll = false
 }: SuperBlockAccordionProps) => {
-  const { t } = useTranslation();
-  const { allChapters } = useMemo(() => {
-    const populateBlocks = (blocks: { dashedName: string }[]) =>
+  const superBlockStructure = structure;
+
+  const modules = superBlockStructure.chapters.flatMap<Module>(
+    ({ modules }) => modules
+  );
+
+  const isLinkModule = (name: string) => {
+    const module = modules.find(module => module.dashedName === name);
+
+    return (
+      module?.moduleType === BlockLabel.review ||
+      module?.moduleType === BlockLabel.exam ||
+      module?.moduleType === BlockLabel.quiz ||
+      module?.moduleType === BlockLabel.certProject ||
+      module?.moduleType === BlockLabel.lab
+    );
+  };
+
+  const getBlockToChapterMap = () => {
+    const blockToChapterMap = new Map<string, string>();
+    superBlockStructure.chapters.forEach(chapter => {
+      chapter.modules.forEach(module => {
+        module.blocks.forEach(block => {
+          blockToChapterMap.set(block, chapter.dashedName);
+        });
+      });
+    });
+
+    return blockToChapterMap;
+  };
+
+  const getBlockToModuleMap = () => {
+    const blockToModuleMap = new Map<string, string>();
+    modules.forEach(module => {
+      module.blocks.forEach(block => {
+        blockToModuleMap.set(block, module.dashedName);
+      });
+    });
+
+    return blockToModuleMap;
+  };
+
+  const blockToChapterMap = getBlockToChapterMap();
+  const blockToModuleMap = getBlockToModuleMap();
+  const allChapters = useMemo<PopulatedChapter[]>(() => {
+    const populateBlocks = (blocks: string[]): PopulatedBlock[] =>
       blocks.map(block => {
         const blockChallenges = challenges.filter(
-          ({ block: blockName }) => blockName === block.dashedName
+          ({ block: blockName }) => blockName === block
         );
 
         return {
-          name: block.dashedName,
-          blockType: blockChallenges[0]?.blockType ?? null,
+          name: block,
+          blockLabel: blockChallenges[0]?.blockLabel ?? null,
           challenges: blockChallenges
         };
       });
 
-    const allChapters = chapters.map(chapter => ({
+    return superBlockStructure.chapters.map((chapter: Chapter) => ({
       name: chapter.dashedName,
       comingSoon: chapter.comingSoon,
       modules: chapter.modules.map((module: Module) => ({
         name: module.dashedName,
         comingSoon: module.comingSoon,
+        moduleType: module.moduleType,
         blocks: populateBlocks(module.blocks)
       }))
     }));
-
-    return { allChapters };
-  }, [challenges]);
+  }, [challenges, superBlockStructure.chapters]);
 
   // Expand the outer layers in order to reveal the chosen block.
   const expandedChapter = blockToChapterMap.get(chosenBlock);
   const expandedModule = blockToModuleMap.get(chosenBlock);
+  const accordion = true;
+  const dispatch = useDispatch();
+
+  const handleResetComplete = (removedChallengeIds: string[]) => {
+    dispatch(removeModuleChallenges({ removedChallengeIds }));
+  };
 
   return (
     <ul className='super-block-accordion'>
       {allChapters.map(chapter => {
-        // show coming soon on production, and all the challenges in dev
-        if (chapter.comingSoon && !showUpcomingChanges) {
-          return (
-            <ComingSoon key={chapter.name}>
-              {Object.values(FsdChapters).includes(chapter.name) && (
-                <ChapterIcon
-                  className='map-icon'
-                  chapter={chapter.name as FsdChapters}
-                />
-              )}
-              {t(`intro:full-stack-developer.chapters.${chapter.name}`)}
-            </ComingSoon>
-          );
-        }
-
-        if (isLinkChapter(chapter.name)) {
-          return (
-            <LinkBlock
-              key={chapter.name}
-              superBlock={superBlock}
-              challenges={chapter.modules[0]?.blocks[0]?.challenges}
-            />
-          );
-        }
-
         const chapterStepIds: string[] = [];
         chapter.modules.forEach(module => {
           const { blocks } = module;
@@ -283,37 +536,66 @@ export const SuperBlockAccordion = ({
           );
         });
 
+        if (expandAll && chapterStepIds.length === 0) return null;
+
         const chapterStepIdsSet = new Set(chapterStepIds);
+
         const completedStepsInChapter = new Set(
           completedChallengeIds.filter(id => chapterStepIdsSet.has(id))
         ).size;
+
+        const [firstChapterModule] = chapter.modules;
+
+        const [firstModuleBlock] = firstChapterModule?.blocks ?? [];
+
+        const isLinkChapter =
+          chapter.modules.length === 1 &&
+          firstChapterModule?.blocks.length === 1 &&
+          firstModuleBlock?.blockLabel === BlockLabel.exam &&
+          firstModuleBlock.challenges.length === 1;
+
+        const examSlug = isLinkChapter
+          ? firstModuleBlock?.challenges[0]?.fields.slug
+          : undefined;
+
+        const chapterBlockDashedNames = chapter.modules.flatMap(module =>
+          module.blocks.map(block => block.name)
+        );
 
         return (
           <Chapter
             key={chapter.name}
             dashedName={chapter.name}
-            isExpanded={expandedChapter === chapter.name}
+            isExpanded={
+              expandAll ||
+              expandedChapter === chapter.name ||
+              allChapters.length === 1
+            }
+            comingSoon={chapter.comingSoon}
             totalSteps={chapterStepIds.length}
             completedSteps={completedStepsInChapter}
+            superBlock={superBlock}
+            isLinkChapter={isLinkChapter}
+            examSlug={examSlug}
+            blockDashedNames={chapterBlockDashedNames}
+            onResetComplete={handleResetComplete}
           >
             {chapter.modules.map(module => {
-              // show coming soon on production, and all the challenges in dev
               if (module.comingSoon && !showUpcomingChanges) {
-                return (
-                  <ComingSoon key={chapter.name}>
-                    <span className='coming-soon-module'>
-                      {t(`intro:full-stack-developer.modules.${module.name}`)}
-                    </span>
-                  </ComingSoon>
-                );
+                if (module.moduleType === BlockLabel.review) {
+                  return null;
+                }
               }
 
               if (isLinkModule(module.name)) {
                 return (
-                  <LinkBlock
+                  <LinkModule
                     key={module.name}
                     superBlock={superBlock}
+                    moduleType={module.moduleType}
                     challenges={module.blocks[0]?.challenges}
+                    accordion={accordion}
+                    expandAll={expandAll}
                   />
                 );
               }
@@ -323,30 +605,62 @@ export const SuperBlockAccordion = ({
                 moduleStepIds.push(...block.challenges.map(c => c.id))
               );
 
+              if (expandAll && moduleStepIds.length === 0) return null;
+
               const moduleStepIdsSet = new Set(moduleStepIds);
               const completedStepsInModule = new Set(
                 completedChallengeIds.filter(id => moduleStepIdsSet.has(id))
               ).size;
 
+              const moduleBlockDashedNames = module.blocks.map(
+                block => block.name
+              );
+
+              // A module whose only block shares its name lists that block's
+              // challenges directly, instead of nesting them in a block row.
+              // This was created for the algorithms, data structures, and take home
+              // projects blocks in the practice projects chapter.
+              const [onlyBlock] = module.blocks;
+              const isSingleBlockModule =
+                module.blocks.length === 1 && onlyBlock.name === module.name;
+
               return (
                 <Module
                   key={module.name}
                   dashedName={module.name}
-                  isExpanded={expandedModule === module.name}
+                  isExpanded={expandAll || expandedModule === module.name}
                   totalSteps={moduleStepIds.length}
                   completedSteps={completedStepsInModule}
+                  superBlock={superBlock}
+                  comingSoon={!!module.comingSoon}
+                  blockDashedNames={moduleBlockDashedNames}
+                  onResetComplete={handleResetComplete}
                 >
-                  {module.blocks.map(block => (
-                    // maybe TODO: allow blocks to be "coming soon"
-                    <li key={block.name}>
-                      <Block
-                        block={block.name}
-                        blockType={block.blockType}
-                        challenges={block.challenges}
-                        superBlock={superBlock}
-                      />
-                    </li>
-                  ))}
+                  {isSingleBlockModule ? (
+                    <ChallengeLinks
+                      block={onlyBlock.name}
+                      challenges={onlyBlock.challenges}
+                      completedChallengeIds={completedChallengeIds}
+                    />
+                  ) : (
+                    module.blocks.map(block => (
+                      // maybe TODO: allow blocks to be "coming soon"
+                      <li key={block.name}>
+                        <Block
+                          block={block.name}
+                          blockLabel={
+                            superBlock === SuperBlocks.CodingInterviewPrep
+                              ? null
+                              : block.blockLabel
+                          }
+                          challenges={block.challenges}
+                          superBlock={superBlock}
+                          accordion={accordion}
+                          expandAll={expandAll}
+                        />
+                      </li>
+                    ))
+                  )}
                 </Module>
               );
             })}

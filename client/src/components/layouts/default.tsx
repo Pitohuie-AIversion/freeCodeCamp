@@ -6,7 +6,7 @@ import { connect } from 'react-redux';
 import { bindActionCreators, Dispatch } from 'redux';
 import { createSelector } from 'reselect';
 import { Spacer } from '@freecodecamp/ui';
-import envData, { clientLocale } from '../../../config/env.json';
+import envData from '../../../config/env.json';
 
 import latoBoldURL from '../../../static/fonts/lato/Lato-Bold.woff';
 import latoLightURL from '../../../static/fonts/lato/Lato-Light.woff';
@@ -21,6 +21,7 @@ import hackZeroSlashItalicURL from '../../../static/fonts/hack-zeroslash/Hack-Ze
 import hackZeroSlashRegularURL from '../../../static/fonts/hack-zeroslash/Hack-ZeroSlash-Regular.woff';
 
 import { isBrowser } from '../../../utils';
+import { isLanding } from '../../utils/path-parsers';
 import {
   fetchUser,
   initializeTheme,
@@ -59,6 +60,9 @@ import './global.css';
 import './variables.css';
 import './rtl-layout.css';
 import { LocalStorageThemes } from '../../redux/types';
+import DailyChallengeBreadCrumb from '../../templates/Challenges/components/daily-challenge-bread-crumb';
+
+const { clientLocale } = envData;
 
 const mapStateToProps = createSelector(
   isSignedInSelector,
@@ -112,6 +116,8 @@ interface DefaultLayoutProps extends StateProps, DispatchProps {
   pathname: string;
   showFooter?: boolean;
   isChallenge?: boolean;
+  isDailyChallenge?: boolean;
+  dailyChallengeParam?: string;
   usesMultifileEditor?: boolean;
   block?: string;
   examInProgress: boolean;
@@ -130,6 +136,8 @@ function DefaultLayout({
   removeFlashMessage,
   showFooter = true,
   isChallenge = false,
+  isDailyChallenge = false,
+  dailyChallengeParam,
   usesMultifileEditor,
   block,
   superBlock,
@@ -151,7 +159,7 @@ function DefaultLayout({
 
   useEffect(() => {
     initializeTheme();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -167,7 +175,7 @@ function DefaultLayout({
       window.removeEventListener('online', updateOnlineStatus);
       window.removeEventListener('offline', updateOnlineStatus);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, []);
 
   const updateOnlineStatus = () => {
@@ -177,8 +185,9 @@ function DefaultLayout({
   };
 
   const isJapanese = clientLocale === 'japanese';
+  const canRenderContent = fetchState.complete || isLanding(pathname);
 
-  if (fetchState.pending) {
+  if (!canRenderContent) {
     return <Loader fullScreen={true} messageDelay={5000} />;
   } else {
     return (
@@ -287,7 +296,15 @@ function DefaultLayout({
             />
           ) : null}
           <SignoutModal />
-          {isChallenge &&
+          {isDailyChallenge ? (
+            <div className='breadcrumbs-demo'>
+              <DailyChallengeBreadCrumb
+                dailyChallengeParam={dailyChallengeParam}
+              />
+            </div>
+          ) : (
+            isChallenge &&
+            !isDailyChallenge &&
             !examInProgress &&
             (isRenderBreadcrumb ? (
               <div className='breadcrumbs-demo'>
@@ -298,8 +315,9 @@ function DefaultLayout({
               </div>
             ) : (
               <Spacer size={isExSmallViewportHeight ? 'xxs' : 'xs'} />
-            ))}
-          {fetchState.complete && children}
+            ))
+          )}
+          {children}
         </div>
         {showFooter && <Footer />}
       </div>

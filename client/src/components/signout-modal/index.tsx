@@ -5,10 +5,13 @@ import { connect } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import { Button, Modal, Spacer } from '@freecodecamp/ui';
 
-import { hardGoTo as navigate, closeSignoutModal } from '../../redux/actions';
+import { closeSignoutModal } from '../../redux/actions';
 import { isSignoutModalOpenSelector } from '../../redux/selectors';
-import { apiLocation } from '../../../config/env.json';
+import envData from '../../../config/env.json';
 import callGA from '../../analytics/call-ga';
+import { pathAfterSignout } from './path-after-signout';
+
+const { apiLocation } = envData;
 
 const mapStateToProps = createSelector(
   isSignoutModalOpenSelector,
@@ -20,20 +23,26 @@ const mapStateToProps = createSelector(
 const mapDispatchToProps = (dispatch: Dispatch<AnyAction>) =>
   bindActionCreators(
     {
-      navigate,
       closeSignoutModal
     },
     dispatch
   );
 
+type Auth0Logout = { logoutUrl: string };
+
+const isAuth0Logout = (body: unknown): body is Auth0Logout =>
+  typeof body === 'object' &&
+  body !== null &&
+  'logoutUrl' in body &&
+  typeof body.logoutUrl === 'string';
+
 type SignoutModalProps = {
-  navigate: (path: string) => void;
   closeSignoutModal: () => void;
   show: boolean;
 };
 
 function SignoutModal(props: SignoutModalProps): JSX.Element {
-  const { show, closeSignoutModal, navigate } = props;
+  const { show, closeSignoutModal } = props;
   const { t } = useTranslation();
 
   const handleModalHide = () => {
@@ -43,7 +52,20 @@ function SignoutModal(props: SignoutModalProps): JSX.Element {
   const handleSignout = () => {
     closeSignoutModal();
     callGA({ event: 'sign_out', user_id: undefined });
-    navigate(`${apiLocation}/signout`);
+
+    const redirect = (url = pathAfterSignout(window.location.pathname)) => {
+      window.location.href = url;
+    };
+
+    void fetch(`${apiLocation}/signout`, {
+      method: 'GET',
+      credentials: 'include'
+    })
+      .then(res => res.json())
+      .then((body: unknown) =>
+        redirect(isAuth0Logout(body) ? body.logoutUrl : undefined)
+      )
+      .catch(() => redirect());
   };
 
   return (

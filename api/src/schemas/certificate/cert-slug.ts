@@ -1,6 +1,6 @@
 import { Type } from '@fastify/type-provider-typebox';
-import { Certification } from '../../../../shared/config/certification-settings';
-import { genericError } from '../types';
+import { Certification } from '@freecodecamp/shared/config/certification-settings';
+import { genericError } from '../types.js';
 
 export const certSlug = {
   params: Type.Object({
@@ -26,17 +26,6 @@ export const certSlug = {
           Type.Object({
             type: Type.Literal('info'),
             message: Type.Literal('flash.not-eligible')
-          })
-        )
-      }),
-      Type.Object({
-        messages: Type.Array(
-          Type.Object({
-            type: Type.Literal('info'),
-            message: Type.Literal('flash.not-honest'),
-            variables: Type.Object({
-              username: Type.String()
-            })
           })
         )
       }),
